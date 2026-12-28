@@ -39,7 +39,10 @@ Instead of `d` independent hash functions, we use 2 hashes and derive `d`:
 h_i(x) = h1(x) + i * h2(x)
 ```
 
-This gives the same theoretical guarantees with only one hash computation.
+This reduces hashing work. The derived indices need not be independent,
+so validate collision rates with representative keys. The standard CMS
+bound above assumes unsaturated counters. Slot boundaries and 16-bit
+saturation can cause time-window estimates to fall below the true count.
 
 ### Memory Layout
 
@@ -61,14 +64,14 @@ For deduplication, we use a time-slotted Bloom filter:
 - Query: check if ALL hash bits are set in ANY slot within the window (union)
 - Expiry: zero-fill stale slots on time advance
 
-Optimal parameters:
-- `m = -n * ln(fp) / (ln2)^2` bits per slot
-- `k = (m/n) * ln2` hash functions
+For `t` slots, `n = expected_items / t` assumes uniform traffic:
+- `m = ceil(-n * ln(fp / t) / ln(2)^2)` bits per slot, at least 64
+- `k = ceil((m / n) * ln(2))` using the unrounded bit estimate, clamped to 1–30
 
 ## Window Manager
 
 A shared component that tracks time progression:
 - Maintains a circular slot pointer and last-advance timestamp
-- `advance(now)` returns the count of elapsed slots
+- `advance(now)` consumes all elapsed time and returns at most one ring of slots to clear
 - Callers are responsible for clearing stale data
 - Idempotent: multiple calls with the same timestamp are no-ops

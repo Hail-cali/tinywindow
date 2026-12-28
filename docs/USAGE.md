@@ -16,86 +16,66 @@ dependencies {
 
 ### Python
 
-```bash
-pip install tinywindow
+Install the C library first and make it visible to the dynamic loader.
+From the repository root, in a Python virtual environment:
+
+```sh
+python -m pip install ./python
 ```
 
 ### C
 
-```bash
-cd core
-mkdir build && cd build
-cmake ..
-make
-sudo make install
+```sh
+cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
+cmake --build core/build --parallel
+cmake --install core/build --prefix "$HOME/.local"
 ```
+
+Use `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS to include
+`$HOME/.local/lib` if it is outside the loader's search path.
 
 ## Quick Start
 
-### Frequency Capping (Kotlin)
+### Frequency capping
+
+Run [the Kotlin example](../examples/quickstart/src/main/kotlin/Main.kt) for
+atomic admission per key within one instance. For independent reads and writes
+use [Java](../examples/quickstart/src/main/java/JavaDemo.java) or this Kotlin counter:
 
 ```kotlin
+import io.tinywindow.CounterPlan
 import io.tinywindow.TinyWindow
 import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.days
 
-// Create a frequency cap with multiple windows
-val cap = TinyWindow.frequencyCap(
-    expectedPairs = 5_000_000,       // expected user x campaign pairs
-    windows = listOf(1.hours, 24.hours, 7.days),
-    errorRate = 0.01                  // 1% error tolerance
-)
-
-// Record an ad impression
-cap.record("user:abc", "campaign:xyz")
-
-// Check frequency before serving an ad
-val counts = cap.countAll("user:abc", "campaign:xyz")
-// → {1h: 2, 24h: 5, 7d: 12}
-
-if (counts[1.hours]!! >= 3) {
-    // Skip this ad — frequency cap reached
-}
-
-// Always close to free native memory
-cap.close()
-// Or use .use { } block for automatic cleanup
-```
-
-### Rate Limiting (Kotlin)
-
-```kotlin
-import io.tinywindow.TinyWindow
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.hours
-
-TinyWindow.rateLimiter(
-    expectedKeys = 1_000_000,
-    windows = listOf(1.minutes, 1.hours),
-    errorRate = 0.01
-).use { limiter ->
-    limiter.record(ipAddress)
-    if (limiter.isLimited(ipAddress, 1.minutes, limit = 100)) {
-        throttle()
+fun main() {
+    val plan = CounterPlan(10_000, listOf(1.hours, 24.hours))
+    TinyWindow.frequencyCap(plan, maxCounterBytes = 8L * 1024 * 1024).use { cap ->
+        cap.record("user", "campaign")
+        println(cap.countAll("user", "campaign")) // {1h=1, 1d=1}
     }
 }
 ```
 
-### Deduplication (Kotlin)
+### Rate limiting and deduplication
+
+These synchronous helpers count requests and check recent membership.
+`isLimited` observes a count. Calling it separately from `record` leaves a
+race between requests. Use the coroutine cap for check-and-record admission.
+Bloom filters can return false positives, especially when traffic is bursty.
+Concurrent duplicate checks can both observe a first occurrence.
 
 ```kotlin
 import io.tinywindow.TinyWindow
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 
-TinyWindow.dedup(
-    expectedItems = 10_000_000,
-    ttl = 24.hours,
-    errorRate = 0.001
-).use { dedup ->
-    if (dedup.isDuplicate("click:abc123")) {
-        flagAsFraud()
-    } else {
-        processClick()
+fun main() {
+    TinyWindow.rateLimiter(1_000, listOf(1.minutes)).use { limiter ->
+        limiter.record("client")
+        println(limiter.isLimited("client", 1.minutes, limit = 100)) // false
+    }
+    TinyWindow.dedup(10_000, ttl = 1.hours).use { seen ->
+        repeat(2) { println(seen.isDuplicate("click-1")) } // false, true
     }
 }
 ```

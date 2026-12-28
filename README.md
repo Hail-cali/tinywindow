@@ -1,291 +1,118 @@
 # tinywindow
 
-> Time-windowed probabilistic frequency counting for JVM
-> C core + Kotlin/Python bindings | Apache 2.0
+Limit how often a user sees a campaign without a network call per impression.
+The C core stores approximate counts in fixed-size, off-heap time slots.
+Kotlin coroutines and Java access the same core through JNI.
 
-**"How many times did user ABC see campaign XYZ in the last 1h / 24h / 7d?"**
-Estimate counts in process using native memory and time slots.
+## Run the example
 
-## Requirements
+From the repository root, with JDK 17, CMake 3.20+, Make and a C compiler on Linux or macOS:
 
-| Component | Version |
-|-----------|---------|
-| Java / Kotlin | JDK 17+ |
-| Gradle | 8.x+ (wrapper included) |
-| CMake | 3.20+ (for building from source) |
-| Python | 3.10+ (optional, for Python bindings) |
-
-### Supported Platforms
-
-| OS | Architecture | Status |
-|----|-------------|--------|
-| Linux | amd64 (x86_64) | Supported |
-| Linux | aarch64 (ARM64) | Supported |
-| macOS | aarch64 (Apple Silicon) | Supported |
-| macOS | amd64 (Intel) | Supported |
-| Windows | amd64 | Planned |
-
-Local builds include the host native library. CI assembles Linux amd64 and macOS aarch64 artifacts.
-The correct library is detected at runtime via `os.name` + `os.arch`.
-
-## Installation
-
-For local JVM development add `includeBuild("/path/to/tinywindow/kotlin")`
-to your application's `settings.gradle.kts`. Gradle substitutes the local
-project for the dependency below.
-
-### Gradle (Kotlin DSL)
-
-```kotlin
-dependencies {
-    implementation("io.github.hail-cali:tinywindow:0.1.0-SNAPSHOT")
-}
+```sh
+./kotlin/gradlew -p examples/quickstart run javaDemo
 ```
 
-### Gradle (Groovy)
+The [example app](examples/quickstart) builds the host JNI library automatically.
+Kotlin accepts three impressions, rejects the fourth and prints a count of 3.
+Java records one impression in its own counter and prints 1.
 
-```groovy
-dependencies {
-    implementation 'io.github.hail-cali:tinywindow:0.1.0-SNAPSHOT'
-}
-```
+## Kotlin coroutines
 
-## Quick Start
-
-### 1. Frequency Capping
-
-Configure the policy once and reuse it across requests.
+Give each policy one instance and reuse it across requests. This example limits
+each user and campaign pair to three impressions per hour and ten per day.
 
 ```kotlin
 import io.tinywindow.TinyWindow
 import kotlin.time.Duration.Companion.hours
 
-suspend fun example() {
-    TinyWindow.frequencyCap(expectedPairs = 100_000, window = 1.hours, limit = 3).use { cap ->
-        repeat(4) { println(cap.tryRecord("user", "campaign")) }
-        // true, true, true, false
+suspend fun main() {
+    TinyWindow.withFrequencyCap(
+        expectedPairs = 10_000,
+        limits = mapOf(1.hours to 3, 24.hours to 10),
+        maxCounterBytes = 8L * 1024 * 1024
+    ) { cap ->
+        repeat(4) { println(cap.tryRecord("user-7", "campaign-42")) }
+        println(cap.count(1.hours, "user-7", "campaign-42"))
     }
 }
 ```
 
-Use `limits = mapOf(1.hours to 3, 24.hours to 10)` for multiple rules.
-A successful call consumes quota in every window. Limits apply within one
-instance. See the [Spring example](examples/spring-boot-ad-server) for lifecycle,
-cancellation and sizing guidance.
+**Call `tryRecord` once per admission.** It checks all limits and records in
+every window on success. A rejected call consumes no quota. `count` only reads.
+`withFrequencyCap` closes the instance when the workload exits, including cancellation.
 
-#### Existing synchronous API
+For a single rule, create a long-lived cap with
+`TinyWindow.frequencyCap(expectedPairs = 10_000, window = 1.hours, limit = 3)`.
+Close it on shutdown. In Spring, [inject a singleton bean](examples/spring-boot-ad-server/README.md).
+Creating a cap per request discards the history.
 
-Count per-user impressions across multiple time windows.
+## Java
 
-```kotlin
-import io.tinywindow.TinyWindow
-import kotlin.time.Duration.Companion.hours
-import kotlin.time.Duration.Companion.days
+Use the synchronous API to record and query impressions. Separate reads and
+writes do not reserve quota atomically.
 
-val cap = TinyWindow.frequencyCap(
-    expectedPairs = 5_000_000,    // expected unique user-campaign pairs
-    windows = listOf(1.hours, 24.hours, 7.days),
-    errorRate = 0.01              // legacy sizing parameter
-)
+```java
+import io.tinywindow.TinyWindow;
+import java.time.Duration;
 
-// Record an impression
-cap.record("user:abc", "campaign:xyz")
-
-// Query a single window
-val hourlyCount = cap.count(1.hours, "user:abc", "campaign:xyz")
-
-// Query all windows at once
-val counts = cap.countAll("user:abc", "campaign:xyz")
-// -> {1h: 2, 24h: 5, 7d: 12}
-
-if (counts[1.hours]!! >= 3) skip()
-
-// Free native memory when done
-cap.close()
-```
-
-### 2. Rate Limiting
-
-Count events per key within time windows.
-
-```kotlin
-import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.hours
-
-val limiter = TinyWindow.rateLimiter(
-    expectedKeys = 1_000_000,
-    windows = listOf(1.minutes, 1.hours)
-)
-
-limiter.record("ip:192.168.1.100")
-
-if (limiter.isLimited("ip:192.168.1.100", 1.minutes, limit = 100)) {
-    return HttpStatus.TOO_MANY_REQUESTS
-}
-
-limiter.close()
-```
-
-### 3. Click Deduplication
-
-Detect duplicates within a time-to-live window.
-
-```kotlin
-val dedup = TinyWindow.dedup(
-    expectedItems = 10_000_000,
-    ttl = 1.hours,
-    errorRate = 0.001     // 0.1% false positive tolerance
-)
-
-if (dedup.isDuplicate("click:abc123")) {
-    // already seen within TTL — skip
-} else {
-    // first occurrence — process
-}
-
-dedup.close()
-```
-
-All three APIs implement `AutoCloseable` and work with Kotlin `use { }`:
-
-```kotlin
-TinyWindow.frequencyCap(...).use { cap ->
-    cap.record("user:abc", "campaign:xyz")
-    cap.countAll("user:abc", "campaign:xyz")
+public class JavaDemo {
+    public static void main(String[] args) {
+        var hour = Duration.ofHours(1);
+        try (var cap = TinyWindow.frequencyCap(10_000, hour)) {
+            cap.record("user-7", "campaign-42");
+            System.out.println(cap.count(hour, "user-7", "campaign-42"));
+        }
+    }
 }
 ```
 
-## Spring Boot Integration
+## Add to a Gradle project
 
-[Configure a singleton and inject it into a suspending service](examples/spring-boot-ad-server/README.md).
-Spring closes the bean on shutdown.
+For a source checkout, add the SDK as a composite build in your app's `settings.gradle.kts`:
 
-### Kubernetes Deployment
-
-When deploying on K8s, set `-Djava.library.path` to load the native library directly
-from the container image instead of extracting to `/tmp`:
-
-```dockerfile
-ENTRYPOINT ["java", "-Djava.library.path=/app/lib", "-jar", "/app/app.jar"]
+```kotlin
+includeBuild("/path/to/tinywindow/kotlin")
 ```
 
-This makes `readOnlyRootFilesystem: true` work without extra volume mounts.
-See [examples/k8s-deployment](examples/k8s-deployment) for a complete Dockerfile and Pod YAML.
+In `build.gradle.kts` use the local project's coordinates:
 
-**Memory sizing**: tinywindow allocates off-heap memory via `malloc` (not JVM heap).
-Set K8s memory limits to account for both JVM heap and native memory.
-Check `CounterPlan(expectedKeys, windows).counterBytes` before allocating a
-suspending cap. The legacy list factory uses a different sizing heuristic.
-For 5M pairs, 1h/24h/7d and 0.01 it uses 320,000,000 counter bytes.
-
-See [docs/USAGE.md](docs/USAGE.md) for rate limiter, dedup, sharding, Python examples.
-
-## Why
-
-Ad servers check per-user frequency on every bid request. The standard approach — Redis `INCR` + `EXPIRE` — adds **0.5-2ms** network latency per lookup. Multiply by 100 candidate ads at 500K QPS, and Redis becomes the bottleneck.
-
-tinywindow eliminates the network hop entirely:
-
-```
-Redis GET per ad:  500-2000us  (network round-trip)
-tinywindow:           ~100ns  (in-process, off-heap)
+```kotlin
+repositories { mavenCentral() }
+dependencies { implementation("io.github.hail-cali:tinywindow:0.1.0-SNAPSHOT") }
 ```
 
-## How It Works
+The included build supplies the snapshot. Local JARs contain the host library.
+CI builds Linux amd64 and macOS arm64 natives. For read-only containers,
+[provide the matching JNI library](examples/k8s-deployment/README.md) on
+`java.library.path`.
 
-Standard Count-Min Sketch is a 2D counter array (`d` rows x `w` columns). tinywindow extends it into 3D by adding **circular time slots**:
+## Operational limits
 
-```
-Standard CMS:     d x w           (2D)
-Timing CMS:       d x w x t      (3D, with time slots)
+- **Accuracy.** Hash collisions can inflate counts. Whole slots can expire
+  impressions early. A one-hour policy uses twelve five-minute slots. Each
+  counter saturates at 65,535 per slot. Use limits from 1 through 65,535.
+- **Capacity.** Size `expectedPairs` for peak distinct pairs in the longest
+  window per instance. The example reserves about 6.8 MiB for counter arrays.
+  `maxCounterBytes` checks these arrays before allocation. Budget separately for
+  native metadata, the JVM and other instances. See [memory planning](docs/USAGE.md#memory-estimation).
+- **Scope.** Replicas have independent state. Restarting clears it. Use consistent
+  routing when a key must reach the same instance.
+- **Concurrency.** Waiting for a key suspends the coroutine. Native work runs
+  synchronously on the configured dispatcher. Cancellation after a write can
+  drop the result, so an automatic retry may count twice.
 
-record("key")    -> increment counters in the active slot
-count("key", 1h) -> sum counters across slots covering 1h, take min across rows
-time passes      -> zero-fill expired slots, rotate circular pointer
-```
+## More examples and tests
 
-Multiple windows (1h / 24h / 7d) run in parallel, each with its own slot granularity:
-- **1h window**: 5-min slots x 12
-- **24h window**: 1-hr slots x 24
-- **7d window**: 6-hr slots x 28
+[Counting, rate limiting, deduplication and Python](docs/USAGE.md) ·
+[Algorithms](docs/ALGORITHM.md) · [C benchmarks](docs/BENCHMARK.md)
 
-See [docs/ALGORITHM.md](docs/ALGORITHM.md) for the full design.
+Run from the repository root:
 
-## Comparison
-
-| Solution | Time Decay | Freq Count | Multi-Window | JVM Native | Off-Heap |
-|----------|:---------:|:----------:|:------------:|:----------:|:--------:|
-| Redis INCR+EXPIRE | O | O | O (multi-key) | X (network) | - |
-| Apache DataSketches CMS | X | O | X | O | X |
-| Guava BloomFilter | X | X | X | O | X |
-| **tinywindow** | **O** | **O** | **O** | **O (C+JNI)** | **O** |
-
-## Architecture
-
-```
-User Code (Kotlin / Java / Python)
-        |
-        | JNI / cffi
-        v
-  tinywindow C core
-  +-- TimingCMS    : time-slotted Count-Min Sketch (frequency counting)
-  +-- SlidingBF    : time-slotted Bloom Filter (dedup / membership)
-  +-- WindowManager: circular slot rotation and expiry
-  +-- Memory       : cache-line aligned, single malloc, off-heap
+```sh
+./kotlin/gradlew -p kotlin test jar
+cmake -S core -B core/build -DCMAKE_BUILD_TYPE=Release
+cmake --build core/build --parallel
+ctest --test-dir core/build --output-on-failure
 ```
 
-## Build from Source
-
-```bash
-# C core
-cd core && mkdir build && cd build
-cmake -DCMAKE_BUILD_TYPE=Release .. && make && ctest
-
-# Kotlin (builds C core automatically)
-cd kotlin && ./gradlew test
-
-# Python (requires C core installed)
-cd python && pip install -e ".[dev]" && pytest
-```
-
-## Benchmark (Apple M-series, C core)
-
-| Operation | Latency | Throughput |
-|-----------|---------|------------|
-| MurmurHash3_x86_128 | 89 ns | 11.2 M/s |
-| TimingCMS `record` | 95 ns | 10.5 M/s |
-| TimingCMS `count` | 112 ns | 8.9 M/s |
-| SlidingBF `insert` | 58 ns | 17.1 M/s |
-| SlidingBF `query` | 60 ns | 16.7 M/s |
-
-Memory: **5.72 MB** for the benchmark array (1h window, d=5, w=50000, 12 slots).
-
-See [docs/BENCHMARK.md](docs/BENCHMARK.md) for full results and methodology.
-
-## Project Structure
-
-```
-tinywindow/
-├── core/               C core library
-│   ├── include/        public API (tinywindow.h)
-│   ├── src/            hash, timing_cms, sliding_bf, window, memory
-│   └── test/           unit tests + throughput benchmark
-├── kotlin/             Kotlin/JVM bindings (JNI)
-│   ├── src/main/       TinyWindow, FrequencyCap, RateLimiter, Dedup
-│   └── src/test/       Kotlin tests + benchmark
-├── python/             Python bindings (cffi)
-├── benchmark/          vs Redis, vs DataSketches, Flink integration
-├── docs/               ALGORITHM.md, BENCHMARK.md, USAGE.md
-└── examples/           Spring Boot ad server, Flink rate limiter, K8s deployment
-```
-
-## Roadmap
-
-- [x] **Phase 1** - C core: MurmurHash3, Timing CMS, Sliding BF, Window Manager
-- [ ] **Phase 2** - Kotlin/JVM bindings: JNI bridge, Builder API, native packaging
-- [ ] **Phase 3** - Benchmarks & showcase: vs Redis, vs DataSketches, Spring Boot example
-- [ ] **Phase 4** - Ecosystem: Python bindings, Flink UDF example, CI/CD, Maven Central
-
-## License
-
-[Apache 2.0](LICENSE)
+[Apache 2.0 license](LICENSE)
