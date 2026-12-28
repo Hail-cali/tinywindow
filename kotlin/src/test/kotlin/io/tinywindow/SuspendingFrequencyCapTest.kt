@@ -1,0 +1,50 @@
+package io.tinywindow
+
+import kotlinx.coroutines.*
+import kotlin.test.*
+import kotlin.time.Duration.Companion.hours
+
+class SuspendingFrequencyCapTest {
+    @Test
+    fun parallelAdmissionsRespectEveryWindow() = runBlocking {
+        val rules = mutableMapOf(1.hours to 10, 24.hours to 3)
+        SuspendingFrequencyCap(100, rules).use { cap ->
+            rules.clear()
+            val accepted = List(1000) {
+                async(Dispatchers.Default) { cap.tryRecord("user", "ad") }
+            }.awaitAll()
+            assertEquals(3, accepted.count { it })
+            assertEquals(3L, cap.count(1.hours, "user", "ad"))
+            assertEquals(3L, cap.count(24.hours, "user", "ad"))
+            assertTrue(cap.tryRecord("another", "ad"))
+        }
+    }
+
+    @Test
+    fun cancelledWaiterDoesNotConsumeQuota() = runBlocking {
+        // The first coroutine owns the stripe but has not yet run the dispatched JNI call.
+        val queued = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        val dispatcher = java.util.concurrent.Executor { queued.add(it) }.asCoroutineDispatcher()
+        SuspendingFrequencyCap(100, 1.hours, 2, dispatcher = dispatcher).use { cap ->
+            val first = async(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("a") }
+            val waiter = launch(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("a") }
+            val other = async(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("b") }
+            assertEquals(2, queued.size)
+            waiter.cancelAndJoin()
+            repeat(2) { queued.remove().run() }
+            assertTrue(first.await())
+            assertTrue(other.await())
+            val next = async(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("a") }
+            queued.remove().run()
+            assertTrue(next.await())
+        }
+    }
+
+    @Test
+    fun invalidLimitsAndExcessMemoryFailAtStartup() {
+        assertFailsWith<IllegalArgumentException> { SuspendingFrequencyCap(100, 1.hours, 0) }
+        assertFailsWith<IllegalArgumentException> {
+            SuspendingFrequencyCap(100_000, 1.hours, 3, maxCounterBytes = 1024)
+        }
+    }
+}
