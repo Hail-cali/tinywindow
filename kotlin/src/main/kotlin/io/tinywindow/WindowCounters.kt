@@ -67,6 +67,18 @@ internal class WindowCounters(
         recordAt(key, elapsedMillis())
     }
 
+    // The caller serializes admissions for this key. Pin all handles for one decision.
+    fun tryRecord(key: String, limits: Map<Duration, Int>): Boolean = guard.withRef {
+        val now = elapsedMillis()
+        for (i in handles.indices) {
+            val window = windows[i]
+            val count = Native.tcmsCount(handles[i], key, window.inWholeMilliseconds, now)
+            if (count >= limits.getValue(window)) return@withRef false
+        }
+        recordAt(key, now)
+        true
+    }
+
     fun count(key: String, window: Duration): Long = guard.withRef {
         Native.tcmsCount(handle(window), key, window.inWholeMilliseconds, elapsedMillis())
     }

@@ -4,7 +4,7 @@
 > C core + Kotlin/Python bindings | Apache 2.0
 
 **"How many times did user ABC see campaign XYZ in the last 1h / 24h / 7d?"**
-Answer this in **<0.1us**, in-process, with zero GC overhead.
+Estimate counts in process using native memory and time slots.
 
 ## Requirements
 
@@ -25,16 +25,20 @@ Answer this in **<0.1us**, in-process, with zero GC overhead.
 | macOS | amd64 (Intel) | Supported |
 | Windows | amd64 | Planned |
 
-The JAR includes pre-built native libraries for all supported platforms.
+Local builds include the host native library. CI assembles Linux amd64 and macOS aarch64 artifacts.
 The correct library is detected at runtime via `os.name` + `os.arch`.
 
 ## Installation
+
+For local JVM development add `includeBuild("/path/to/tinywindow/kotlin")`
+to your application's `settings.gradle.kts`. Gradle substitutes the local
+project for the dependency below.
 
 ### Gradle (Kotlin DSL)
 
 ```kotlin
 dependencies {
-    implementation("io.tinywindow:tinywindow:0.1.0")
+    implementation("io.github.hail-cali:tinywindow:0.1.0-SNAPSHOT")
 }
 ```
 
@@ -42,13 +46,34 @@ dependencies {
 
 ```groovy
 dependencies {
-    implementation 'io.tinywindow:tinywindow:0.1.0'
+    implementation 'io.github.hail-cali:tinywindow:0.1.0-SNAPSHOT'
 }
 ```
 
 ## Quick Start
 
 ### 1. Frequency Capping
+
+Configure the policy once and reuse it across requests.
+
+```kotlin
+import io.tinywindow.TinyWindow
+import kotlin.time.Duration.Companion.hours
+
+suspend fun example() {
+    TinyWindow.frequencyCap(expectedPairs = 100_000, window = 1.hours, limit = 3).use { cap ->
+        repeat(4) { println(cap.tryRecord("user", "campaign")) }
+        // true, true, true, false
+    }
+}
+```
+
+Use `limits = mapOf(1.hours to 3, 24.hours to 10)` for multiple rules.
+A successful call consumes quota in every window. Limits apply within one
+instance. See the [Spring example](examples/spring-boot-ad-server) for lifecycle,
+cancellation and sizing guidance.
+
+#### Existing synchronous API
 
 Count per-user impressions across multiple time windows.
 
@@ -60,7 +85,7 @@ import kotlin.time.Duration.Companion.days
 val cap = TinyWindow.frequencyCap(
     expectedPairs = 5_000_000,    // expected unique user-campaign pairs
     windows = listOf(1.hours, 24.hours, 7.days),
-    errorRate = 0.01              // 1% overcount tolerance
+    errorRate = 0.01              // legacy sizing parameter
 )
 
 // Record an impression
@@ -132,46 +157,8 @@ TinyWindow.frequencyCap(...).use { cap ->
 
 ## Spring Boot Integration
 
-```kotlin
-@Service
-class FrequencyCapService {
-
-    private val cap = TinyWindow.frequencyCap(
-        expectedPairs = 5_000_000,
-        windows = listOf(1.hours, 24.hours, 7.days),
-        errorRate = 0.01
-    )
-
-    fun record(userId: String, campaignId: String) {
-        cap.record(userId, campaignId)
-    }
-
-    fun isCapped(userId: String, campaignId: String): Boolean {
-        val counts = cap.countAll(userId, campaignId)
-        return (counts[1.hours] ?: 0) >= 3
-            || (counts[24.hours] ?: 0) >= 10
-    }
-
-    @PreDestroy
-    fun close() = cap.close()
-}
-```
-
-```kotlin
-@RestController
-class AdController(private val freqCap: FrequencyCapService) {
-
-    @PostMapping("/bid")
-    fun bid(@RequestBody req: BidRequest): BidResponse {
-        val eligible = req.campaigns.filter { !freqCap.isCapped(req.userId, it) }
-        return BidResponse(eligible)
-    }
-}
-```
-
-- `@Service` singleton = native memory lifecycle managed by Spring
-- Thread-safe: C core uses atomics + mutex internally, no external synchronization needed
-- `@PreDestroy` = free off-heap memory on shutdown
+[Configure a singleton and inject it into a suspending service](examples/spring-boot-ad-server/README.md).
+Spring closes the bean on shutdown.
 
 ### Kubernetes Deployment
 
@@ -187,7 +174,9 @@ See [examples/k8s-deployment](examples/k8s-deployment) for a complete Dockerfile
 
 **Memory sizing**: tinywindow allocates off-heap memory via `malloc` (not JVM heap).
 Set K8s memory limits to account for both JVM heap and native memory.
-5M pairs x 3 windows ≈ ~17MB off-heap.
+Check `CounterPlan(expectedKeys, windows).counterBytes` before allocating a
+suspending cap. The legacy list factory uses a different sizing heuristic.
+For 5M pairs, 1h/24h/7d and 0.01 it uses 320,000,000 counter bytes.
 
 See [docs/USAGE.md](docs/USAGE.md) for rate limiter, dedup, sharding, Python examples.
 
@@ -269,7 +258,7 @@ cd python && pip install -e ".[dev]" && pytest
 | SlidingBF `insert` | 58 ns | 17.1 M/s |
 | SlidingBF `query` | 60 ns | 16.7 M/s |
 
-Memory: **5.72 MB** for 5M user-campaign pairs (1h window, d=5, w=50000, 12 slots).
+Memory: **5.72 MB** for the benchmark array (1h window, d=5, w=50000, 12 slots).
 
 See [docs/BENCHMARK.md](docs/BENCHMARK.md) for full results and methodology.
 

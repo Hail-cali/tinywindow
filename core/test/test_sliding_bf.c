@@ -1,3 +1,4 @@
+#include <math.h>
 #include "tinywindow.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -119,7 +120,29 @@ static void test_multiple_inserts_same_key(void) {
     printf("  PASS: multiple inserts same key\n");
 }
 
+static void test_multi_slot_accuracy(void) {
+    assert(!tw_sbf_create(100, NAN, 12, 1000));
+    assert(!tw_sbf_create(UINT64_MAX, 0.001, 1, 1000));
+    tw_sliding_bf_t *bf = tw_sbf_create(12000, 0.01, 12, 1000);
+    assert(bf);
+    char key[32];
+    int positives = 0;
+    for (int i = 0; i < 12000; i++) {
+        snprintf(key, sizeof key, "item-%d", i);
+        assert(tw_sbf_insert(bf, key, 1 + i / 1000 * 1000) == TW_OK);
+    }
+    for (int i = 0; i < 12000; i++) {
+        snprintf(key, sizeof key, "item-%d", i);
+        assert(tw_sbf_might_contain(bf, key, 12000, 11001));
+        snprintf(key, sizeof key, "other-%d", i);
+        positives += tw_sbf_might_contain(bf, key, 12000, 11001);
+    }
+    assert(positives < 240);
+    tw_sbf_destroy(bf);
+}
+
 int main(void) {
+    test_multi_slot_accuracy();
     printf("=== test_sliding_bf ===\n");
 
     printf("[test_create_destroy]\n");

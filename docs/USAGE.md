@@ -2,11 +2,15 @@
 
 ## Installation
 
+For local JVM development add `includeBuild("/path/to/tinywindow/kotlin")`
+to your application's `settings.gradle.kts`. Gradle substitutes the local
+project for the dependency below.
+
 ### Kotlin/JVM (Gradle)
 
 ```kotlin
 dependencies {
-    implementation("io.tinywindow:tinywindow:0.1.0")
+    implementation("io.github.hail-cali:tinywindow:0.1.0-SNAPSHOT")
 }
 ```
 
@@ -111,109 +115,36 @@ with TimingCMS(depth=5, width=50000, num_slots=12, slot_duration_ms=300000) as c
 
 ### Choosing Parameters
 
-**Error rate (`errorRate`):**
-- 0.01 (1%): Good for most use cases
-- 0.001 (0.1%): High accuracy, more memory
-- 0.05 (5%): Low memory, rough estimates
-
-**Expected items:**
-- Frequency capping: number of unique (user, campaign) pairs
-- Rate limiting: number of unique keys (IPs, user IDs)
-- Deduplication: number of unique items within the TTL
+For the suspending cap, size for peak distinct pairs in the longest window on
+one replica. `errorRate` models the chance that an absent key has a nonzero
+estimate under uniform independent hashing. Measure actual false rejections
+with representative keys and volume.
 
 ### Memory Estimation
 
-```
-CMS memory ≈ depth × width × num_slots × 2 bytes
-
-For errorRate=0.01:
-  depth ≈ 5, width ≈ 272
-
-Per window:
-  1h  (12 slots): 5 × 272 × 12 × 2 = ~32KB
-  24h (24 slots): 5 × 272 × 24 × 2 = ~65KB
-  7d  (28 slots): 5 × 272 × 28 × 2 = ~76KB
+```kotlin
+val plan = CounterPlan(100_000, listOf(1.hours, 24.hours))
+println(plan.counterBytes)
 ```
 
-Width scales with `expectedPairs` — the formula uses `ceil(e/errorRate)` but
-is adjusted based on the expected collision rate.
+Each window costs depth × width × slots × 2 bytes plus metadata.
+Pass `maxCounterBytes` to reject excessive allocations at construction.
+The legacy list factory uses a much narrower table (typically one column
+per ten keys) and can substantially overestimate frequencies at capacity.
 
 ## Spring Boot Integration
 
-### Gradle
-
-```kotlin
-dependencies {
-    implementation("io.tinywindow:tinywindow:0.1.0")
-}
-```
-
-### Service Bean
-
-```kotlin
-@Service
-class FrequencyCapService {
-
-    private val cap = TinyWindow.frequencyCap(
-        expectedPairs = 5_000_000,
-        windows = listOf(1.hours, 24.hours, 7.days),
-        errorRate = 0.01
-    )
-
-    fun record(userId: String, campaignId: String) {
-        cap.record(userId, campaignId)
-    }
-
-    fun countAll(userId: String, campaignId: String): Map<Duration, Long> {
-        return cap.countAll(userId, campaignId)
-    }
-
-    fun isCapped(userId: String, campaignId: String): Boolean {
-        val counts = cap.countAll(userId, campaignId)
-        return (counts[1.hours] ?: 0) >= 3
-            || (counts[24.hours] ?: 0) >= 10
-            || (counts[7.days] ?: 0) >= 30
-    }
-
-    @PreDestroy
-    fun close() = cap.close()
-}
-```
-
-Key points:
-- `@Service` singleton = native 메모리 한 번만 할당
-- `@PreDestroy` = shutdown 시 `close()` 호출 → 메모리 해제
-- Thread-safe: 별도 동기화 불필요 (C 코어 내부에서 처리)
-
-### Controller
-
-```kotlin
-@RestController
-class AdController(private val freqCap: FrequencyCapService) {
-
-    @PostMapping("/impression")
-    fun record(@RequestParam userId: String, @RequestParam campaignId: String) {
-        freqCap.record(userId, campaignId)
-    }
-
-    @PostMapping("/bid")
-    fun bid(@RequestBody req: BidRequest): BidResponse {
-        val eligible = req.campaigns.filter { !freqCap.isCapped(req.userId, it) }
-        return BidResponse(eligible)
-    }
-}
-```
+See [singleton configuration and lifecycle](../examples/spring-boot-ad-server/README.md).
 
 ## Thread Safety
 
-All public API functions (`record`, `count`, `countAll`, `insert`, `mightContain`) are **thread-safe**.
+Synchronous calls enter JNI directly. Shared access protects slot lifetimes
+while atomic operations update individual cells. Rotation and reset take
+exclusive access. Stop all C callers before freeing a handle.
 
-Concurrency model (C core):
-- Counter read/write: **atomic operations** (lock-free, concurrent access OK)
-- Window slot rotation: **mutex** (rare event — once per `slot_duration`, e.g. every 5 minutes)
-- Hash computation: outside any lock
-
-No external synchronization needed in Kotlin/Java/Python.
+`SuspendingFrequencyCap.tryRecord` serializes the same key through a striped
+coroutine mutex. A stripe collision can delay an unrelated key. Independent
+count queries are estimates and do not reserve an impression.
 
 ## Resource Management
 
