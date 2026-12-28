@@ -1,6 +1,7 @@
 package io.tinywindow
 
 import java.lang.ref.Cleaner
+import java.lang.ref.Reference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -18,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *   becomes phantom-reachable. The destroy action is held in a static-like
  *   [CleanerAction] to avoid preventing GC of the owning object.
  *
- * Safe with coroutines — never blocks the calling thread.
+ * The protected block itself may perform synchronous JNI work.
  */
 internal class NativeGuard(
     private val name: String,
@@ -33,6 +34,7 @@ internal class NativeGuard(
             return block()
         } finally {
             releaseRef()
+            Reference.reachabilityFence(this)
         }
     }
 
