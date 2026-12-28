@@ -129,7 +129,19 @@ static void bench_sbf(void) {
     tw_sbf_destroy(bf);
 }
 
+static void bench_rotation(void) {
+    tw_timing_cms_t *cms = tw_tcms_create(5, 100000, 24, 1000);
+    if (!cms) return;
+    tw_tcms_record(cms, "hot", 1);
+    uint64_t start = now_ns();
+    for (int i = 1; i <= 100; i++)
+        tw_tcms_record(cms, "hot", 1 + i * 1000);
+    printf("CMS mean rotation time (1 MB slot): %.1f us\n", (now_ns() - start) / 100000.0);
+    tw_tcms_destroy(cms);
+}
+
 int main(void) {
+    bench_rotation();
     printf("=== tinywindow C benchmark ===\n\n");
     bench_hash();
     bench_tcms_record();
