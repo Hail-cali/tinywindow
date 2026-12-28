@@ -1,15 +1,39 @@
 # tinywindow
 
-**tinywindow helps ad servers limit repeat impressions without a network round
-trip for each decision.** For example, show a campaign to the same user at most
-three times an hour and ten times a day.
+**tinywindow prioritizes low decision latency and predictable memory use for
+ad frequency capping.** It estimates how often a user has seen a campaign
+locally, without a network round trip per impression.
 
-The C core keeps counters in a fixed amount of off-heap memory. As more users
-and campaigns arrive, the counter arrays stay the same size and the JVM avoids
-managing a separate counter for every pair.
+| Design choice | Benefit | Trade-off |
+|---|---|---|
+| In-process state | No remote lookup | Replicas count independently. Restarts clear history. |
+| Fixed-size native counters | No JVM object per user–campaign pair | Hash collisions can block eligible impressions as traffic grows. |
+| Time slots | Expire a whole bucket at once | Older events can expire early, allowing extra impressions. |
 
-Counts are approximate and local to each instance. Use tinywindow when you can
-tolerate occasional counting errors and do not need an exact fleet-wide limit.
+Use it for **soft limits** such as reducing repeat ads. Keep an authoritative
+record for billing, strict quotas or contractual limits across replicas.
+
+## Performance and accuracy
+
+One caller replayed 16,384 requests against the Kotlin suspend API and a local
+Redis server running one atomic Lua script per request. On Apple M4, tinywindow
+handled **1.91M decisions/s** at **1.125 µs p99**. Redis handled **51.7k
+decisions/s** at **33.083 µs p99**.
+
+![Throughput and p99 latency for tinywindow and Redis across five JVM forks](benchmark/results/admission.png)
+
+**Accuracy cost.** tinywindow rejected 2 of 12,288 eligible impressions. Redis
+matched every decision. The two systems offer different guarantees. This short
+run measured steady traffic without expiry, batching or failover.
+
+**Capacity matters.** We sized the counters for 10,000 keys (6.76 MiB).
+Increasing active keys from 10,000 to 20,000 without resizing raised the
+median false rejection rate from 0.413% to 4.490% on this workload.
+Size for peak distinct pairs per replica.
+
+![False rejection rate at 2,500 to 40,000 active keys](benchmark/results/capacity.png)
+
+[Methods and limitations](docs/BENCHMARK.md) · [Timing data](benchmark/results/m4.csv) · [Accuracy data](benchmark/results/capacity.csv)
 
 ## Run the example
 
@@ -52,6 +76,18 @@ For a single rule, create a long-lived cap with
 `TinyWindow.frequencyCap(expectedPairs = 10_000, window = 1.hours, limit = 3)`.
 Close it on shutdown. In Spring, [inject a singleton bean](examples/spring-boot-ad-server/README.md).
 Creating a cap per request discards the history.
+
+<details>
+<summary>Coroutine scheduling experiment</summary>
+
+With eight coroutines on one caller thread targeting one key, dispatching
+before taking the mutex raised throughput from 149k to 857k decisions/s.
+With 1,024 keys on the default pool the difference was only 1%.
+The alternative is an [experimental patch](benchmark/dispatch.patch).
+
+![Coroutine lock order comparison for one and 1,024 keys on two dispatchers](benchmark/results/dispatch.png)
+
+</details>
 
 ## Java
 
@@ -111,7 +147,7 @@ CI builds Linux amd64 and macOS arm64 natives. For read-only containers,
 ## More examples and tests
 
 [Counting, rate limiting, deduplication and Python](docs/USAGE.md) ·
-[Algorithms](docs/ALGORITHM.md) · [C benchmarks](docs/BENCHMARK.md)
+[Algorithms](docs/ALGORITHM.md) · [Benchmarks](docs/BENCHMARK.md)
 
 Run from the repository root:
 
