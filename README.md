@@ -1,8 +1,15 @@
 # tinywindow
 
-Limit how often a user sees a campaign without a network call per impression.
-The C core stores approximate counts in fixed-size, off-heap time slots.
-Kotlin coroutines and Java access the same core through JNI.
+**tinywindow helps ad servers limit repeat impressions without a network round
+trip for each decision.** For example, show a campaign to the same user at most
+three times an hour and ten times a day.
+
+The C core keeps counters in a fixed amount of off-heap memory. As more users
+and campaigns arrive, the counter arrays stay the same size and the JVM avoids
+managing a separate counter for every pair.
+
+Counts are approximate and local to each instance. Use tinywindow when you can
+tolerate occasional counting errors and do not need an exact fleet-wide limit.
 
 ## Run the example
 
