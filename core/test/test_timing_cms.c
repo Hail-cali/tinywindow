@@ -1,3 +1,4 @@
+#include <pthread.h>
 #include "tinywindow.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,7 +137,25 @@ static void test_reset(void) {
     printf("  PASS: reset\n");
 }
 
+static void *record_many(void *arg) {
+    for (int i = 0; i < 20000; i++)
+        assert(tw_tcms_record(arg, "hot", 1) == TW_OK);
+    return NULL;
+}
+
+static void test_concurrent_saturation(void) {
+    tw_timing_cms_t *cms = tw_tcms_create(3, 100, 4, 10);
+    pthread_t workers[4];
+    for (int i = 0; i < 4; i++)
+        assert(pthread_create(&workers[i], NULL, record_many, cms) == 0);
+    for (int i = 0; i < 4; i++)
+        assert(pthread_join(workers[i], NULL) == 0);
+    assert(tw_tcms_count(cms, "hot", 40, 1) == UINT16_MAX);
+    tw_tcms_destroy(cms);
+}
+
 int main(void) {
+    test_concurrent_saturation();
     printf("=== test_timing_cms ===\n");
 
     printf("[test_create_destroy]\n");

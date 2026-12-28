@@ -37,6 +37,10 @@ void tw_murmurhash3_x86_128(const void *key, size_t len,
 void tw_hash128(const char *key, uint32_t seed,
                 uint64_t *h1_out, uint64_t *h2_out);
 
+/* CMS and Bloom operations may run concurrently. Stop all callers before
+ * destroying a handle and never reuse it. Standalone windows require
+ * external synchronization. */
+
 /* ── Timing Count-Min Sketch ────────────────────────────────────── */
 
 typedef struct tw_timing_cms tw_timing_cms_t;
@@ -71,7 +75,7 @@ tw_status_t tw_tcms_record(tw_timing_cms_t *cms, const char *key,
  * @param key       event key (null-terminated)
  * @param window_ms window duration in milliseconds (up to num_slots * slot_duration_ms)
  * @param now_ms    current timestamp in milliseconds
- * @return estimated count (always >= true count)
+ * @return estimate over retained slots (each cell saturates at UINT16_MAX)
  */
 uint64_t tw_tcms_count(tw_timing_cms_t *cms, const char *key,
                         uint64_t window_ms, uint64_t now_ms);
@@ -152,8 +156,7 @@ uint32_t tw_window_active_slot(const tw_window_t *win);
 size_t tw_window_sizeof(void);
 
 /**
- * Lockless check: does the window need to advance?
- * Used as a fast-path to avoid unnecessary mutex acquisition.
+ * Check whether a window advance is needed under the caller's lock.
  */
 bool tw_window_needs_advance(const tw_window_t *win, uint64_t now_ms);
 
