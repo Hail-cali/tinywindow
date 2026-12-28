@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
+import kotlin.time.toKotlinDuration
 
 object TinyWindow {
     /** Create once at startup. The returned cap exposes suspend tryRecord and count. */
@@ -41,6 +42,22 @@ object TinyWindow {
     ): T = withContext(dispatcher) {
         frequencyCap(expectedPairs, limits, errorRate, maxCounterBytes, dispatcher).use { block(it) }
     }
+
+    /** Synchronous counter with explicit capacity planning. */
+    @JvmStatic
+    @JvmOverloads
+    fun frequencyCap(plan: CounterPlan, maxCounterBytes: Long = Long.MAX_VALUE): FrequencyCap {
+        plan.checkBudget(maxCounterBytes)
+        return FrequencyCap(plan)
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun frequencyCap(
+        expectedPairs: Long,
+        window: java.time.Duration,
+        maxCounterBytes: Long = Long.MAX_VALUE
+    ): FrequencyCap = frequencyCap(CounterPlan(expectedPairs, listOf(window.toKotlinDuration())), maxCounterBytes)
 
     /** Existing synchronous counting API. */
     fun frequencyCap(
