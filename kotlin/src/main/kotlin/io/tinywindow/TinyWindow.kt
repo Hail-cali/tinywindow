@@ -1,8 +1,25 @@
 package io.tinywindow
 
 import kotlin.time.Duration
+import kotlin.time.toKotlinDuration
 
 object TinyWindow {
+
+    /** Synchronous counter with explicit capacity planning. */
+    @JvmStatic
+    @JvmOverloads
+    fun frequencyCap(plan: CounterPlan, maxCounterBytes: Long = Long.MAX_VALUE): FrequencyCap {
+        plan.checkBudget(maxCounterBytes)
+        return FrequencyCap(plan)
+    }
+
+    @JvmStatic
+    @JvmOverloads
+    fun frequencyCap(
+        expectedPairs: Long,
+        window: java.time.Duration,
+        maxCounterBytes: Long = Long.MAX_VALUE
+    ): FrequencyCap = frequencyCap(CounterPlan(expectedPairs, listOf(window.toKotlinDuration())), maxCounterBytes)
 
     fun frequencyCap(
         expectedPairs: Long,
