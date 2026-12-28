@@ -58,7 +58,7 @@ static void lock_current_slots(tw_sliding_bf_t *bf, uint64_t now_ms) {
 tw_sliding_bf_t *tw_sbf_create(uint64_t expected_items, double fp_rate,
                                 uint32_t num_slots,
                                 uint64_t slot_duration_ms) {
-    if (expected_items == 0 || fp_rate <= 0.0 || fp_rate >= 1.0 ||
+    if (expected_items == 0 || !isfinite(fp_rate) || fp_rate <= 0.0 || fp_rate >= 1.0 ||
         num_slots == 0 || slot_duration_ms == 0) {
         return NULL;
     }
@@ -67,9 +67,14 @@ tw_sliding_bf_t *tw_sbf_create(uint64_t expected_items, double fp_rate,
     if (!bf) return NULL;
 
     double n = (double)expected_items / (double)num_slots;
-    double m = -(n * log(fp_rate)) / (log(2.0) * log(2.0));
+    /* Bound the union across slots assuming evenly distributed inserts. */
+    double m = -(n * (log(fp_rate) - log((double)num_slots))) / (log(2.0) * log(2.0));
     double k = (m / n) * log(2.0);
 
+    if (m >= (double)UINT64_MAX) {
+        free(bf);
+        return NULL;
+    }
     bf->bits_per_slot = (uint64_t)ceil(m);
     if (bf->bits_per_slot < 64) bf->bits_per_slot = 64;
     bf->num_hashes = (uint32_t)ceil(k);
@@ -149,24 +154,21 @@ bool tw_sbf_might_contain(tw_sliding_bf_t *bf, const char *key,
     uint32_t active = tw_window_active_slot(bf->window);
     uint32_t query_slots = tw_window_slots_for(bf->window, window_ms);
 
-    for (uint32_t i = 0; i < bf->num_hashes; i++) {
-        uint64_t h = h1 + (uint64_t)i * h2;
-        uint64_t bit = h % bf->bits_per_slot;
-
-        bool found = false;
-        for (uint32_t s = 0; s < query_slots && !found; s++) {
-            uint32_t slot = ((uint64_t)active + bf->num_slots - s) % bf->num_slots;
-            if (get_bit(bf, slot, bit)) {
-                found = true;
+    /* All hashes must match within the same slot. */
+    bool found = false;
+    for (uint32_t s = 0; s < query_slots && !found; s++) {
+        uint32_t slot = ((uint64_t)active + bf->num_slots - s) % bf->num_slots;
+        found = true;
+        for (uint32_t i = 0; i < bf->num_hashes; i++) {
+            uint64_t bit = (h1 + (uint64_t)i * h2) % bf->bits_per_slot;
+            if (!get_bit(bf, slot, bit)) {
+                found = false;
+                break;
             }
-        }
-        if (!found) {
-            pthread_rwlock_unlock(&bf->advance_lock);
-            return false;
         }
     }
     pthread_rwlock_unlock(&bf->advance_lock);
-    return true;
+    return found;
 }
 
 size_t tw_sbf_memory_usage(const tw_sliding_bf_t *bf) {
