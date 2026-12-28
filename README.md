@@ -57,11 +57,11 @@ dependencies {
 Configure the policy once and reuse it across requests.
 
 ```kotlin
-import io.tinywindow.SuspendingFrequencyCap
+import io.tinywindow.TinyWindow
 import kotlin.time.Duration.Companion.hours
 
 suspend fun example() {
-    SuspendingFrequencyCap(expectedPairs = 100_000, window = 1.hours, limit = 3).use { cap ->
+    TinyWindow.frequencyCap(expectedPairs = 100_000, window = 1.hours, limit = 3).use { cap ->
         repeat(4) { println(cap.tryRecord("user", "campaign")) }
         // true, true, true, false
     }
