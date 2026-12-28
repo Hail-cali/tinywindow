@@ -19,16 +19,16 @@ static inline uint32_t fmix32(uint32_t h) {
     return h;
 }
 
-static inline uint32_t getblock32(const uint32_t *p, int i) {
+static inline uint32_t getblock32(const uint8_t *p, size_t i) {
     uint32_t val;
-    memcpy(&val, &p[i], sizeof(val));
+    memcpy(&val, p + i * sizeof(val), sizeof(val));
     return val;
 }
 
 void tw_murmurhash3_x86_128(const void *key, size_t len,
                              uint32_t seed, void *out) {
     const uint8_t *data = (const uint8_t *)key;
-    const int nblocks = (int)(len / 16);
+    const size_t nblocks = len / 16;
 
     uint32_t h1 = seed;
     uint32_t h2 = seed;
@@ -41,13 +41,11 @@ void tw_murmurhash3_x86_128(const void *key, size_t len,
     const uint32_t c4 = 0xa1e38b93;
 
     /* body */
-    const uint32_t *blocks = (const uint32_t *)(data + (size_t)nblocks * 16);
-
-    for (int i = -nblocks; i; i++) {
-        uint32_t k1 = getblock32(blocks, i * 4 + 0);
-        uint32_t k2 = getblock32(blocks, i * 4 + 1);
-        uint32_t k3 = getblock32(blocks, i * 4 + 2);
-        uint32_t k4 = getblock32(blocks, i * 4 + 3);
+    for (size_t i = 0; i < nblocks; i++) {
+        uint32_t k1 = getblock32(data, i * 4 + 0);
+        uint32_t k2 = getblock32(data, i * 4 + 1);
+        uint32_t k3 = getblock32(data, i * 4 + 2);
+        uint32_t k4 = getblock32(data, i * 4 + 3);
 
         k1 *= c1; k1 = rotl32(k1, 15); k1 *= c2; h1 ^= k1;
         h1 = rotl32(h1, 19); h1 += h2; h1 = h1 * 5 + 0x561ccd1b;
@@ -110,11 +108,8 @@ void tw_murmurhash3_x86_128(const void *key, size_t len,
     h1 += h2; h1 += h3; h1 += h4;
     h2 += h1; h3 += h1; h4 += h1;
 
-    uint32_t *result = (uint32_t *)out;
-    result[0] = h1;
-    result[1] = h2;
-    result[2] = h3;
-    result[3] = h4;
+    const uint32_t result[] = {h1, h2, h3, h4};
+    memcpy(out, result, sizeof(result));
 }
 
 void tw_hash128(const char *key, uint32_t seed,
