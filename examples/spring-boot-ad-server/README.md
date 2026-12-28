@@ -4,6 +4,7 @@ Register one bean per policy. Spring owns its native handles. Use the SDK from
 a suspending controller or service and keep the instance alive between requests.
 
 ```kotlin
+import io.tinywindow.TinyWindow
 import io.tinywindow.SuspendingFrequencyCap
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -13,7 +14,7 @@ import kotlin.time.Duration.Companion.hours
 @Configuration(proxyBeanMethods = false)
 class AdConfiguration {
     @Bean(destroyMethod = "close")
-    fun impressionCap() = SuspendingFrequencyCap(
+    fun impressionCap() = TinyWindow.frequencyCap(
         expectedPairs = 100_000,
         limits = mapOf(1.hours to 3, 24.hours to 10),
         maxCounterBytes = 96L * 1024 * 1024

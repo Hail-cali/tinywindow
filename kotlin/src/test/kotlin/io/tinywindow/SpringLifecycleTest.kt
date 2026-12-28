@@ -14,7 +14,7 @@ class SpringLifecycleTest {
     @Configuration(proxyBeanMethods = false)
     class Config {
         @Bean(destroyMethod = "close")
-        fun impressionCap() = SuspendingFrequencyCap(
+        fun impressionCap() = TinyWindow.frequencyCap(
             expectedPairs = 100,
             limits = mapOf(1.hours to 3, 24.hours to 10),
             maxCounterBytes = 1_048_576
