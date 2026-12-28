@@ -6,6 +6,8 @@ Run with: `cd core && mkdir build && cd build && cmake -DCMAKE_BUILD_TYPE=Releas
 
 ### Apple M-series (ARM64)
 
+Historical C measurements. Rerun on your target hardware after changes to slot layout and locking.
+
 | Operation | Latency | Throughput |
 |-----------|---------|------------|
 | MurmurHash3_x86_128 (per key) | ~76 ns | 13.2 M/s |
@@ -20,9 +22,9 @@ Configuration: depth=5, width=50000, 12 slots x 5min (1h window).
 
 | Configuration | Memory |
 |--------------|--------|
-| TimingCMS (d=5, w=50000, 12 slots) | 5.72 MB |
-| SlidingBF (1M items, fp=0.01, 12 slots) | 1.14 MB |
-| 3-window FrequencyCap (1h/24h/7d) | ~11 MB (estimated) |
+| TimingCMS (d=5, w=50000, 12 slots) | 5.72 MiB |
+| SlidingBF (1M items, fp=0.01, 12 slots) | ~1.76 MiB |
+| 3-window CMS (d=5, w=50000, 12+24+28 slots) | 30.52 MiB of counters |
 
 ## JVM Benchmarks (via JNI)
 
@@ -32,19 +34,15 @@ Configuration: depth=5, width=50000, 12 slots x 5min (1h window).
 | count() | < 10us (p99) | Includes JNI + string encoding |
 | countAll() (3 windows) | < 20us (p99) | 3x count() calls |
 
-## vs Redis
+## Interpreting results
 
-| Metric | tinywindow | Redis (localhost) | Improvement |
-|--------|-----------|-------------------|-------------|
-| Single count latency | ~0.1us | ~500us | ~5000x |
-| countAll (3 windows) | ~0.35us | ~1500us | ~4300x |
-| Memory (5M pairs, 3 windows) | ~11MB | ~200MB+ | ~18x |
-
-Note: Redis latency is network-bound. The comparison highlights the benefit of in-process computation.
+The C microbenchmark excludes coroutine dispatch, JNI string conversion and
+the cost of a multi-window decision. Measure these together in your service.
+For memory comparisons use the same key cardinality, window lengths and
+error target. The legacy and planned JVM factories allocate different widths.
 
 ## Methodology
 
 - C benchmarks: `clock_gettime(CLOCK_MONOTONIC)`, 1M iterations, single-threaded
-- JVM benchmarks: `measureTime` with warmup
-- Redis benchmarks: Jedis client, localhost, single-threaded
+- JVM smoke test: `measureTime` for aggregate throughput, without percentile sampling
 - Hardware: Apple M-series / Linux x86_64
