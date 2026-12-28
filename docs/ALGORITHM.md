@@ -46,11 +46,12 @@ This gives the same theoretical guarantees with only one hash computation.
 Counters are stored in a single contiguous, cache-line-aligned block:
 
 ```
-counters[row * width * num_slots + col * num_slots + slot]
+counters[(slot * depth + row) * width + col]
 ```
 
-This layout is slot-friendly: clearing a slot requires strided access,
-but recording/counting (which are hot paths) access contiguous slot data.
+Each slot occupies a contiguous range so rotation can clear it with one memset.
+A query reads across slots. It stops a row once its sum cannot improve the
+minimum and exits immediately on a zero row. Storage remains two bytes per cell.
 
 ## Sliding Bloom Filter
 

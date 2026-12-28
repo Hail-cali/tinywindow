@@ -18,16 +18,12 @@ struct tw_timing_cms {
 static inline size_t counter_index(const tw_timing_cms_t *cms,
                                     uint32_t row, uint32_t col,
                                     uint32_t slot) {
-    return ((size_t)row * cms->width + col) * cms->num_slots + slot;
+    return ((size_t)slot * cms->depth + row) * cms->width + col;
 }
 
 static void clear_slot(tw_timing_cms_t *cms, uint32_t slot) {
-    for (uint32_t r = 0; r < cms->depth; r++) {
-        for (uint32_t c = 0; c < cms->width; c++) {
-            size_t idx = counter_index(cms, r, c, slot);
-            __atomic_store_n(&cms->counters[idx], 0, __ATOMIC_RELAXED);
-        }
-    }
+    size_t cells = (size_t)cms->depth * cms->width;
+    memset(cms->counters + slot * cells, 0, cells * sizeof(*cms->counters));
 }
 
 static void lock_current_slots(tw_timing_cms_t *cms, uint64_t now_ms) {
@@ -156,14 +152,17 @@ uint64_t tw_tcms_count(tw_timing_cms_t *cms, const char *key,
         uint32_t col = (uint32_t)(h % cms->width);
 
         uint64_t row_sum = 0;
+        uint32_t slot = active;
         for (uint32_t s = 0; s < query_slots; s++) {
-            uint32_t slot = ((uint64_t)active + cms->num_slots - s) % cms->num_slots;
             size_t idx = counter_index(cms, r, col, slot);
             row_sum += __atomic_load_n(&cms->counters[idx], __ATOMIC_RELAXED);
+            if (row_sum >= min_sum) break;
+            slot = slot ? slot - 1 : cms->num_slots - 1;
         }
 
         if (row_sum < min_sum) {
             min_sum = row_sum;
+            if (min_sum == 0) break;
         }
     }
 
