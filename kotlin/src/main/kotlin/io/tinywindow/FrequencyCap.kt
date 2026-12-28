@@ -5,14 +5,9 @@ import kotlin.time.Duration
 class FrequencyCap internal constructor(
     expectedPairs: Long,
     windows: List<Duration>,
-    errorRate: Double,
-    params: CmsParams
+    errorRate: Double
 ) : AutoCloseable {
-    internal constructor(expectedPairs: Long, windows: List<Duration>, errorRate: Double) :
-        this(expectedPairs, windows, errorRate, CmsParams.compute(expectedPairs, errorRate))
-
-
-    private val counters = WindowCounters("FrequencyCap", expectedPairs, windows, errorRate, params)
+    private val counters = WindowCounters("FrequencyCap", windows, CmsParams.legacy(expectedPairs, errorRate))
     val windows: List<Duration> get() = counters.windows
 
     fun record(vararg keys: String) = counters.record(compositeKey(keys))

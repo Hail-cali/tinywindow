@@ -25,29 +25,16 @@ internal fun compositeKey(keys: Array<out String>): String = buildString {
 private val origin = System.nanoTime()
 internal fun elapsedMillis(): Long = 1L + (System.nanoTime() - origin) / 1_000_000L
 
-// Serialize compound operations for the same key without retaining user keys.
-internal class KeyLocks {
-    private val locks = Array(256) { Any() }
-    operator fun get(key: String): Any {
-        val hash = key.hashCode()
-        return locks[(hash xor (hash ushr 16)) and locks.lastIndex]
-    }
-}
-
 internal class WindowCounters(
     name: String,
-    expectedItems: Long,
     durations: List<Duration>,
-    errorRate: Double,
     params: CmsParams
 ) : AutoCloseable {
     val windows: List<Duration> = Collections.unmodifiableList(durations.distinct())
     private val handles = LongArray(windows.size)
-    private val locks = KeyLocks()
     private val guard: NativeGuard
 
     init {
-        validateSizing(expectedItems, errorRate)
         require(windows.isNotEmpty()) { "Configure at least one window" }
         val configs = windows.map { SlotConfig.forWindow(it.checkedMillis()) }
         // Cleaner must only capture the pointers, never this instance.
@@ -77,21 +64,7 @@ internal class WindowCounters(
     }
 
     fun record(key: String) = guard.withRef {
-        synchronized(locks[key]) { recordAt(key, elapsedMillis()) }
-    }
-
-    fun singleWindow(): Duration = windows.singleOrNull()
-        ?: throw IllegalArgumentException("Specify a window when multiple windows are configured")
-
-    fun tryRecord(key: String, window: Duration, limit: Long): Boolean = guard.withRef {
-        require(limit in 1..65535L) { "limit must be in 1..65535 (16-bit slot counters)" }
-        val ptr = handle(window)
-        synchronized(locks[key]) {
-            val now = elapsedMillis()
-            val allowed = Native.tcmsCount(ptr, key, window.inWholeMilliseconds, now) < limit
-            if (allowed) recordAt(key, now)
-            allowed
-        }
+        recordAt(key, elapsedMillis())
     }
 
     fun count(key: String, window: Duration): Long = guard.withRef {
@@ -113,7 +86,8 @@ internal class WindowCounters(
 
 internal data class CmsParams(val depth: Int, val width: Int) {
     companion object {
-        fun compute(expectedItems: Long, errorRate: Double): CmsParams {
+        fun legacy(expectedItems: Long, errorRate: Double): CmsParams {
+            validateSizing(expectedItems, errorRate)
             val d = Math.ceil(Math.log(1.0 / errorRate)).toInt().coerceIn(3, 10)
             val wTheory = (Math.E / errorRate).toLong()
             val wPractical = expectedItems / 10
