@@ -53,6 +53,11 @@ add_executable(test_sliding_bf test/test_sliding_bf.c)
 target_link_libraries(test_sliding_bf tinywindow_static Threads::Threads m)
 add_test(NAME test_sliding_bf COMMAND test_sliding_bf)
 
+# CI runs Release builds. Keep assertions (including calls inside them) active.
+foreach(test_target test_hash test_timing_cms test_window test_sliding_bf)
+    target_compile_options(${test_target} PRIVATE -UNDEBUG)
+endforeach()
+
 # Benchmark
 add_executable(bench_throughput test/bench_throughput.c)
 target_link_libraries(bench_throughput tinywindow_static Threads::Threads m)

@@ -160,7 +160,26 @@ static void test_idempotent_advance(void) {
     printf("  PASS: idempotent advance\n");
 }
 
+static void test_long_idle_gap(void) {
+    tw_window_t *win = tw_window_create(4, 10);
+    assert(tw_window_advance(win, 0) == 0);
+    assert(tw_window_advance(win, 10) == 1);
+    assert(tw_window_advance(win, 1005) == 4);
+    assert(!tw_window_needs_advance(win, 1005));
+    assert(tw_window_advance(win, 1010) == 1);
+    assert(tw_window_advance(win, 1010 + (1ULL << 32) * 10) == 4);
+    assert(tw_window_slots_for(win, UINT64_MAX) == 4);
+    tw_window_destroy(win);
+
+    tw_timing_cms_t *cms = tw_tcms_create(3, 100, 4, 10);
+    assert(tw_tcms_record(cms, "x", 1) == TW_OK);
+    assert(tw_tcms_record(cms, "x", 1001) == TW_OK);
+    assert(tw_tcms_count(cms, "x", 40, 1001) == 1);
+    tw_tcms_destroy(cms);
+}
+
 int main(void) {
+    test_long_idle_gap();
     printf("=== test_window ===\n");
 
     printf("[test_create_destroy]\n");
