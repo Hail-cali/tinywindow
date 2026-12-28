@@ -110,7 +110,17 @@ static void test_various_lengths(void) {
     printf("  PASS: various input lengths (1-64) produce unique hashes\n");
 }
 
+static void test_unaligned_buffers(void) {
+    uint32_t expected[4];
+    uint8_t input[] = "_0123456789abcdefghi";
+    uint8_t output[17];
+    tw_murmurhash3_x86_128("0123456789abcdefghi", 19, 42, expected);
+    tw_murmurhash3_x86_128(input + 1, 19, 42, output + 1);
+    assert(memcmp(expected, output + 1, sizeof(expected)) == 0);
+}
+
 int main(void) {
+    test_unaligned_buffers();
     printf("=== test_hash ===\n");
 
     printf("[test_empty_string]\n");
