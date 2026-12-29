@@ -156,11 +156,12 @@ jobs:
           pytest tests/ -v
 
   container-smoke:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Verify independent histories in read-only containers
         run: |
           docker build -f examples/k8s-deployment/Dockerfile -t tinywindow-smoke .
