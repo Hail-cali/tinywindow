@@ -29,7 +29,7 @@ run measured steady traffic without expiry, batching or failover.
 **Capacity matters.** We sized the counters for 10,000 keys (6.76 MiB).
 Increasing active keys from 10,000 to 20,000 without resizing raised the
 median false rejection rate from 0.413% to 4.490% on this workload.
-Size for peak distinct pairs per replica.
+Size for peak distinct pairs per replica. See [routing, restarts and pod memory](examples/k8s-deployment).
 
 ![False rejection rate at 2,500 to 40,000 active keys](benchmark/results/capacity.png)
 
@@ -72,7 +72,8 @@ suspend fun main() {
 every window on success. A rejected call consumes no quota. `count` only reads.
 `withFrequencyCap` closes the instance when the workload exits, including cancellation.
 
-For a single rule, create a long-lived cap with
+For one rule, use `TinyWindow.withFrequencyCap(10_000, 1.hours, 3) { cap -> … }`
+or create a long-lived cap with
 `TinyWindow.frequencyCap(expectedPairs = 10_000, window = 1.hours, limit = 3)`.
 Close it on shutdown. In Spring, [inject a singleton bean](examples/spring-boot-ad-server/README.md).
 Creating a cap per request discards the history.

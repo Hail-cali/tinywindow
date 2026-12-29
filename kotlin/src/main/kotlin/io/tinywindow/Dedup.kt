@@ -8,37 +8,44 @@ class Dedup internal constructor(
     errorRate: Double
 ) : AutoCloseable {
 
-    private val handle: Long
-
-    init {
-        val ttlMs = ttl.inWholeMilliseconds
-        val slotConfig = SlotConfig.forWindow(ttlMs)
-        handle = Native.sbfCreate(
-            expectedItems, errorRate,
-            slotConfig.numSlots, slotConfig.slotDurationMs
-        )
-        check(handle != 0L) { "Failed to allocate Sliding Bloom Filter" }
+    // Register cleanup before allocating. The Cleaner must never retain Dedup.
+    private class BloomHandle : () -> Unit {
+        var pointer = 0L
+        override fun invoke() {
+            if (pointer != 0L) Native.sbfDestroy(pointer)
+        }
     }
 
-    private val guard = handle.let { ptr ->
-        NativeGuard("Dedup") { Native.sbfDestroy(ptr) }
+    private val resource = BloomHandle()
+    private val guard = NativeGuard("Dedup", resource)
+    private val handle get() = resource.pointer
+
+    init {
+        validateSizing(expectedItems, errorRate)
+        val slots = SlotConfig.forWindow(ttl.checkedMillis())
+        guard.withRef {
+            resource.pointer = Native.sbfCreate(
+                expectedItems, errorRate, slots.numSlots, slots.slotDurationMs
+            )
+            check(handle != 0L) { "Failed to allocate Sliding Bloom Filter" }
+        }
     }
 
     fun mightContain(vararg keys: String): Boolean = guard.withRef {
         val key = compositeKey(keys)
-        Native.sbfMightContain(handle, key, ttl.inWholeMilliseconds, System.currentTimeMillis())
+        Native.sbfMightContain(handle, key, ttl.inWholeMilliseconds, elapsedMillis())
     }
 
     fun record(vararg keys: String) = guard.withRef {
         val key = compositeKey(keys)
-        Native.sbfInsert(handle, key, System.currentTimeMillis())
+        Native.sbfInsert(handle, key, elapsedMillis()).also { check(it == 0) }
     }
 
     fun isDuplicate(vararg keys: String): Boolean = guard.withRef {
         val key = compositeKey(keys)
-        val now = System.currentTimeMillis()
+        val now = elapsedMillis()
         val seen = Native.sbfMightContain(handle, key, ttl.inWholeMilliseconds, now)
-        Native.sbfInsert(handle, key, now)
+        check(Native.sbfInsert(handle, key, now) == 0)
         seen
     }
 
@@ -47,8 +54,4 @@ class Dedup internal constructor(
     }
 
     override fun close() = guard.close()
-
-    private fun compositeKey(keys: Array<out String>): String {
-        return keys.joinToString("") { "${it.length}:$it" }
-    }
 }

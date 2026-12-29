@@ -11,3 +11,5 @@ python/*.egg-info/
 .vscode/
 *.md
 LICENSE
+examples/quickstart/build/
+examples/quickstart/.gradle/

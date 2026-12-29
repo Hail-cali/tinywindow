@@ -6,6 +6,39 @@ import kotlin.time.Duration.Companion.hours
 
 class SuspendingFrequencyCapTest {
     @Test
+    fun replicasAndReplacementsHaveIndependentHistory() = runBlocking {
+        suspend fun exhaust(cap: SuspendingFrequencyCap) {
+            repeat(3) { assertTrue(cap.tryRecord("user", "campaign")) }
+            assertFalse(cap.tryRecord("user", "campaign"))
+        }
+
+        TinyWindow.withFrequencyCap(100, 1.hours, 3) { stable ->
+            exhaust(stable)
+            repeat(2) { // Original peer and its replacement
+                TinyWindow.withFrequencyCap(100, 1.hours, 3) { peer -> exhaust(peer) }
+                assertFalse(stable.tryRecord("user", "campaign"))
+            }
+        }
+    }
+
+    @Test
+    fun singleRuleClosesOnCancellation() = runBlocking {
+        val ready = CompletableDeferred<SuspendingFrequencyCap>()
+        val worker = launch {
+            TinyWindow.withFrequencyCap(100, 1.hours, 1) { cap ->
+                assertTrue(cap.tryRecord("user"))
+                assertFalse(cap.tryRecord("user"))
+                ready.complete(cap)
+                awaitCancellation()
+            }
+        }
+        val cap = ready.await()
+        worker.cancelAndJoin()
+        assertFailsWith<IllegalStateException> { cap.count(1.hours, "user") }
+        Unit
+    }
+
+    @Test
     fun parallelAdmissionsRespectEveryWindow() = runBlocking {
         val rules = mutableMapOf(1.hours to 10, 24.hours to 3)
         SuspendingFrequencyCap(100, rules).use { cap ->

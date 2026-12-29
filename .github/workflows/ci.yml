@@ -154,3 +154,19 @@ jobs:
         run: |
           cd python
           pytest tests/ -v
+
+  container-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify independent histories in read-only containers
+        run: |
+          docker build -f examples/k8s-deployment/Dockerfile -t tinywindow-smoke .
+          printf '%s\n' true true true false 3 > expected.txt
+          for instance in 1 2 3; do
+            docker run --rm --read-only --memory=512m tinywindow-smoke > "result-$instance.txt"
+            diff -u expected.txt "result-$instance.txt"
+          done
