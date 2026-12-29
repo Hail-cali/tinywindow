@@ -1,4 +1,6 @@
-# tinywindow
+<h1 align="center">
+  <a href="docs/assets/icon.svg"><img src="docs/assets/banner.svg" width="708" alt="tinywindow — Small state. Fast decisions."></a>
+</h1>
 
 **tinywindow prioritizes low decision latency and predictable memory use for
 ad frequency capping.** It estimates how often a user has seen a campaign
