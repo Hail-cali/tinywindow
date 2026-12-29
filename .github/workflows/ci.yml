@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   native-build:
+    if: github.repository == 'Hail-cali/tinywindow' && github.actor == 'Hail-cali' && github.triggering_actor == 'Hail-cali'
     strategy:
       matrix:
         include:
@@ -73,6 +74,7 @@ jobs:
           path: kotlin/build/natives/${{ matrix.platform }}/
 
   kotlin:
+    if: github.repository == 'Hail-cali/tinywindow' && github.actor == 'Hail-cali' && github.triggering_actor == 'Hail-cali'
     needs: native-build
     runs-on: ubuntu-latest
     steps:
@@ -126,6 +128,7 @@ jobs:
           path: kotlin/build/libs/tinywindow-*.jar
 
   python:
+    if: github.repository == 'Hail-cali/tinywindow' && github.actor == 'Hail-cali' && github.triggering_actor == 'Hail-cali'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -156,6 +159,7 @@ jobs:
           pytest tests/ -v
 
   container-smoke:
+    if: github.repository == 'Hail-cali/tinywindow' && github.actor == 'Hail-cali' && github.triggering_actor == 'Hail-cali'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
