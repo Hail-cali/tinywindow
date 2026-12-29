@@ -1,5 +1,16 @@
 # Algorithm Design
 
+## Admission path
+
+The Kotlin cap dispatches first, then takes one of 256 coroutine mutexes by
+composite key. The mutex serializes check and record for that key within the
+instance. Waiting for the worker or resuming the caller holds no mutex.
+
+`WindowCounters` pins the immutable rules and sketches together for one JNI call.
+C hashes the key once, checks every limit at the same timestamp and records
+only if all pass. Each sketch protects its own rotation. A concurrent reader
+can see intermediate writes across windows. Replicas keep independent state.
+
 ## Timing Count-Min Sketch
 
 ### Standard Count-Min Sketch (CMS)

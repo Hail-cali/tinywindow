@@ -84,7 +84,8 @@ Creating a cap per request discards the history.
 With eight coroutines on one caller thread targeting one key, dispatching
 before taking the mutex raised throughput from 149k to 857k decisions/s.
 With 1,024 keys on the default pool the difference was only 1%.
-The SDK now dispatches first. See the [original experiment](docs/BENCHMARK.md).
+The SDK now dispatches first. These [historical measurements](docs/BENCHMARK.md)
+predate the single-call JNI implementation.
 
 ![Coroutine lock order comparison for one and 1,024 keys on two dispatchers](benchmark/results/dispatch.png)
 
