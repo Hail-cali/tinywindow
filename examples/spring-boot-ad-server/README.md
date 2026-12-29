@@ -4,8 +4,8 @@ Register one bean per policy. Spring owns its native handles. Use the SDK from
 a suspending controller or service and keep the instance alive between requests.
 
 ```kotlin
+import io.tinywindow.Admission
 import io.tinywindow.TinyWindow
-import io.tinywindow.SuspendingFrequencyCap
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.stereotype.Service
@@ -22,15 +22,17 @@ class AdConfiguration {
 }
 
 @Service
-class Impressions(private val cap: SuspendingFrequencyCap) {
+class Impressions(private val cap: Admission) {
     suspend fun tryServe(user: String, campaign: String): Boolean =
         cap.tryRecord(user, campaign)
 }
 ```
 
 Call this once per admission. Calling it for every candidate consumes quota
-for candidates that may never be served. For read-only eligibility estimates,
-use `cap.count(1.hours, user, campaign)`.
+for candidates that may never be served. The service only needs `Admission`.
+Test rejection with `Impressions(Admission { false })` without loading JNI.
+Keep the concrete `SuspendingFrequencyCap` bean for `count`, `memoryUsage`
+and shutdown.
 
 - The default dispatcher is `Dispatchers.Default`. Supply a dispatcher to isolate
   native work when needed. The caller owns any dedicated executor.

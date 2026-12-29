@@ -2,9 +2,14 @@
 
 ## Admission path
 
-The Kotlin cap dispatches first, then takes one of 256 coroutine mutexes by
-composite key. The mutex serializes check and record for that key within the
-instance. Waiting for the worker or resuming the caller holds no mutex.
+The Kotlin cap switches to its configured dispatcher before locking. If the
+caller already uses that dispatcher instance, it runs directly. The composite
+key selects one of 256 coroutine mutexes. The mutex serializes check and
+record for that key within the instance. Waiting for the worker or resuming
+the caller holds no mutex.
+Both paths check cancellation before entering JNI. An uncontended
+[Mutex.lock](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines.sync/-mutex/lock.html)
+can succeed without checking cancellation.
 
 `WindowCounters` pins the immutable rules and sketches together for one JNI call.
 C hashes the key once, checks every limit at the same timestamp and records
