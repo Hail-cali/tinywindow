@@ -5,10 +5,11 @@ work=$(mktemp -d)
 echo "Benchmark builds and Redis log: $work" >&2
 export JAVA_HOME="${JAVA_HOME:?Set JAVA_HOME to a JDK 17 installation}"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+# Replay the historical lock-order experiment against its original baseline.
 for variant in current moved; do
     dest="$work/$variant"
     mkdir "$dest"
-    git archive "${REVISION:-HEAD}" core kotlin | tar -x -C "$dest"
+    git archive "${REVISION:-5080297}" core kotlin | tar -x -C "$dest"
     mkdir "$dest/benchmark"
     cp -R benchmark/src benchmark/*.gradle.kts "$dest/benchmark/"
     if [[ "$variant" == moved ]]; then

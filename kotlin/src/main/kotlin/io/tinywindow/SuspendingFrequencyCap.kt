@@ -49,8 +49,8 @@ class SuspendingFrequencyCap(
         val key = compositeKey(keys)
         val hash = key.hashCode()
         val stripe = stripes[(hash xor (hash ushr 16)) and stripes.lastIndex]
-        return stripe.withLock {
-            withContext(dispatcher) {
+        return withContext(dispatcher) {
+            stripe.withLock {
                 ensureActive()
                 counters.tryRecord(key, policy)
             }
