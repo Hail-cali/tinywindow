@@ -78,6 +78,9 @@ or create a long-lived cap with
 Close it on shutdown. In Spring, [inject a singleton bean](examples/spring-boot-ad-server/README.md).
 Creating a cap per request discards the history.
 
+Inject `Admission` into services that only call `tryRecord`. The application
+owns the cap and closes it. See [dispatcher choice and cancellation](docs/USAGE.md#coroutine-dispatch-and-cancellation).
+
 <details>
 <summary>Coroutine scheduling experiment</summary>
 

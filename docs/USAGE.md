@@ -56,6 +56,23 @@ fun main() {
 }
 ```
 
+### Coroutine dispatch and cancellation
+
+- `TinyWindow.frequencyCap(..., limit = ...)` allocates synchronously. Create
+  it at startup and close it after draining requests. `withFrequencyCap` runs
+  allocation, the **entire block** and cleanup on the configured dispatcher.
+- `tryRecord` and `count` default to `Dispatchers.Default`. Calls already on
+  that dispatcher run directly. From another dispatcher, the cap uses
+  [withContext](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/with-context.html)
+  before taking any key lock. JNI occupies a worker until it returns, including
+  time spent waiting for slot rotation. Keep it off UI and event-loop threads.
+- To isolate native work, pass a dedicated dispatcher at startup. Close its
+  executor after the cap. Bound outstanding requests in the service. Fixed
+  counter memory does not bound the number of waiting coroutines.
+- A cancelled waiter consumes no quota. Once a write starts, cancellation can
+  discard the result on the way back. Treat that outcome as unknown and avoid
+  automatic retries. Track cancellations separately from policy rejections.
+
 ### Rate limiting and deduplication
 
 These synchronous helpers count requests and check recent membership.

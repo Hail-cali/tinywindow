@@ -2,10 +2,12 @@ package io.tinywindow
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.time.Duration
 
 /**
@@ -21,7 +23,7 @@ class SuspendingFrequencyCap(
     errorRate: Double = 0.01,
     maxCounterBytes: Long = Long.MAX_VALUE,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default
-) : AutoCloseable {
+) : Admission, AutoCloseable {
     constructor(
         expectedPairs: Long,
         window: Duration,
@@ -44,14 +46,14 @@ class SuspendingFrequencyCap(
     }
 
     /** Record in every window if all configured limits allow it. */
-    suspend fun tryRecord(vararg keys: String): Boolean {
+    override suspend fun tryRecord(vararg keys: String): Boolean {
         require(keys.isNotEmpty()) { "Provide at least one key" }
         val key = compositeKey(keys)
         val hash = key.hashCode()
         val stripe = stripes[(hash xor (hash ushr 16)) and stripes.lastIndex]
-        return withContext(dispatcher) {
+        return onDispatcher {
             stripe.withLock {
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 counters.tryRecord(key)
             }
         }
@@ -61,7 +63,17 @@ class SuspendingFrequencyCap(
     suspend fun count(window: Duration, vararg keys: String): Long {
         require(keys.isNotEmpty()) { "Provide at least one key" }
         val key = compositeKey(keys)
-        return withContext(dispatcher) { counters.count(key, window) }
+        return onDispatcher {
+            currentCoroutineContext().ensureActive()
+            counters.count(key, window)
+        }
+    }
+
+    // Skip the child scope only on the configured dispatcher. Both paths check
+    // cancellation immediately before JNI, including after an uncontended lock.
+    private suspend inline fun <T> onDispatcher(crossinline action: suspend () -> T): T {
+        if (currentCoroutineContext()[ContinuationInterceptor] === dispatcher) return action()
+        return withContext(dispatcher) { action() }
     }
 
     fun memoryUsage(): Long = counters.memoryUsage()

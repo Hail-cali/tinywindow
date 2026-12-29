@@ -1,10 +1,23 @@
 package io.tinywindow
 
 import kotlinx.coroutines.*
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.*
 import kotlin.time.Duration.Companion.hours
 
+@org.junit.jupiter.api.Timeout(15)
 class SuspendingFrequencyCapTest {
+    private class ManualDispatcher : CoroutineDispatcher() {
+        private val tasks = ArrayDeque<Runnable>()
+        val pending get() = tasks.size
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            tasks.addLast(block)
+        }
+
+        fun runNext() = tasks.removeFirst().run()
+    }
+
     @Test
     fun replicasAndReplacementsHaveIndependentHistory() = runBlocking {
         suspend fun exhaust(cap: SuspendingFrequencyCap) {
@@ -54,36 +67,70 @@ class SuspendingFrequencyCapTest {
     }
 
     @Test
+    fun cancelledCallerOnSameDispatcherCannotReadOrConsumeQuota() = runBlocking(Dispatchers.Default) {
+        TinyWindow.frequencyCap(100, 1.hours, 1).use { cap ->
+            val caller = launch {
+                cancel()
+                assertFailsWith<CancellationException> { cap.tryRecord("user") }
+                assertFailsWith<CancellationException> { cap.count(1.hours, "user") }
+            }
+            caller.join()
+            assertEquals(0L, cap.count(1.hours, "user"))
+            assertTrue(cap.tryRecord("user"))
+        }
+    }
+
+    @Test
+    fun cancellationOnReturnDoesNotUndoAdmission() = runBlocking {
+        val caller = ManualDispatcher()
+        val worker = ManualDispatcher()
+        TinyWindow.frequencyCap(100, 1.hours, 1, dispatcher = worker).use { cap ->
+            val request = launch(caller) {
+                cap.tryRecord("user")
+                fail("Cancelled caller received a result")
+            }
+            caller.runNext()
+            worker.runNext() // JNI has finished, result is queued for the caller.
+            request.cancel()
+            caller.runNext()
+            request.join()
+            assertTrue(request.isCancelled)
+
+            val count = async(start = CoroutineStart.UNDISPATCHED) { cap.count(1.hours, "user") }
+            worker.runNext()
+            assertEquals(1L, count.await())
+        }
+    }
+
+    @Test
     fun cancelledDispatchDoesNotConsumeQuota() = runBlocking {
         // No stripe is held while waiting for dispatch.
-        val queued = java.util.concurrent.LinkedBlockingQueue<Runnable>()
-        val dispatcher = java.util.concurrent.Executor { queued.add(it) }.asCoroutineDispatcher()
+        val dispatcher = ManualDispatcher()
         SuspendingFrequencyCap(100, 1.hours, 2, dispatcher = dispatcher).use { cap ->
             val first = async(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("a") }
             val waiter = launch(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("a") }
             val other = async(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("b") }
-            assertEquals(3, queued.size)
+            assertEquals(3, dispatcher.pending)
             waiter.cancel()
-            repeat(3) { queued.remove().run() }
+            repeat(3) { dispatcher.runNext() }
             waiter.join()
             assertTrue(first.await())
             assertTrue(other.await())
             val next = async(start = CoroutineStart.UNDISPATCHED) { cap.tryRecord("a") }
-            queued.remove().run()
+            dispatcher.runNext()
             assertTrue(next.await())
         }
     }
 
     @Test
     fun closeBeforeDispatchRejectsQueuedAdmission() = runBlocking {
-        val queued = java.util.concurrent.LinkedBlockingQueue<Runnable>()
-        val dispatcher = java.util.concurrent.Executor { queued.add(it) }.asCoroutineDispatcher()
+        val dispatcher = ManualDispatcher()
         val cap = SuspendingFrequencyCap(100, 1.hours, 1, dispatcher = dispatcher)
         val request = launch(start = CoroutineStart.UNDISPATCHED) {
             assertFailsWith<IllegalStateException> { cap.tryRecord("user") }
         }
         cap.close()
-        queued.remove().run()
+        dispatcher.runNext()
         request.join()
     }
 
