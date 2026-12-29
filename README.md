@@ -15,7 +15,7 @@ locally, without a network round trip per impression.
 Use it for **soft limits** such as reducing repeat ads. Keep an authoritative
 record for billing, strict quotas or contractual limits across replicas.
 
-## Performance and accuracy
+## <img src="docs/assets/icon.svg" width="28" alt=""> Performance and accuracy
 
 One caller replayed 16,384 requests against the Kotlin suspend API and a local
 Redis server running one atomic Lua script per request. On Apple M4, tinywindow
