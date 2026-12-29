@@ -154,7 +154,25 @@ static void test_concurrent_saturation(void) {
     tw_tcms_destroy(cms);
 }
 
+static void test_multi_window_admission(void) {
+    tw_timing_cms_t *short_win = tw_tcms_create(3, 100, 2, 5);
+    tw_timing_cms_t *long_win = tw_tcms_create(3, 100, 4, 10);
+    tw_tcms_rule_t rules[] = {{short_win, 10, 1}, {long_win, 40, 2}};
+    assert(tw_tcms_try_record(rules, 2, "a", 0));
+    assert(!tw_tcms_try_record(rules, 2, "a", 1));
+    assert(tw_tcms_try_record(rules, 2, "a", 10));
+    assert(!tw_tcms_try_record(rules, 2, "a", 20));
+    assert(tw_tcms_count(short_win, "a", 10, 20) == 0);
+    assert(tw_tcms_count(long_win, "a", 40, 20) == 2);
+    assert(tw_tcms_try_record(rules, 2, "a", 40));
+    assert(tw_tcms_count(long_win, "a", 40, 40) == 2); /* 10 and 40 */
+    assert(tw_tcms_count(long_win, "a", 40, 50) == 1);
+    tw_tcms_destroy(short_win);
+    tw_tcms_destroy(long_win);
+}
+
 int main(void) {
+    test_multi_window_admission();
     test_concurrent_saturation();
     printf("=== test_timing_cms ===\n");
 
