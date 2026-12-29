@@ -9,6 +9,13 @@ import kotlin.time.Duration.Companion.hours
 class DedupTest {
 
     @Test
+    fun rejectsInvalidSizingBeforeAllocation() {
+        assertThrows<IllegalArgumentException> { TinyWindow.dedup(-1, 1.hours) }
+        assertThrows<IllegalArgumentException> { TinyWindow.dedup(10, 1.hours, Double.NaN) }
+        assertThrows<IllegalArgumentException> { TinyWindow.dedup(10, kotlin.time.Duration.INFINITE) }
+    }
+
+    @Test
     fun `first occurrence is not duplicate`() {
         TinyWindow.dedup(
             expectedItems = 100_000,

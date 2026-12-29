@@ -28,6 +28,19 @@ object TinyWindow {
     ): SuspendingFrequencyCap =
         SuspendingFrequencyCap(expectedPairs, limits, errorRate, maxCounterBytes, dispatcher)
 
+    /** Scope a single limit to the lifetime of a suspending workload. */
+    suspend fun <T> withFrequencyCap(
+        expectedPairs: Long,
+        window: Duration,
+        limit: Int,
+        errorRate: Double = 0.01,
+        maxCounterBytes: Long = Long.MAX_VALUE,
+        dispatcher: CoroutineDispatcher = Dispatchers.Default,
+        block: suspend (SuspendingFrequencyCap) -> T
+    ): T = withFrequencyCap(
+        expectedPairs, mapOf(window to limit), errorRate, maxCounterBytes, dispatcher, block
+    )
+
     /**
      * Own a cap for a suspending workload, including allocation and cleanup on [dispatcher].
      * Scope the whole workload here. Creating a cap per request resets the history.
