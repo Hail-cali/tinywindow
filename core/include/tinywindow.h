@@ -80,6 +80,20 @@ tw_status_t tw_tcms_record(tw_timing_cms_t *cms, const char *key,
 uint64_t tw_tcms_count(tw_timing_cms_t *cms, const char *key,
                         uint64_t window_ms, uint64_t now_ms);
 
+typedef struct {
+    tw_timing_cms_t *cms;
+    uint64_t window_ms;
+    uint16_t limit;
+} tw_tcms_rule_t;
+
+/**
+ * Check all rules, then record in every sketch on success. Rules must refer
+ * to distinct live sketches. Serialize decisions for the same key externally.
+ * Returns false on rejection or invalid input. Readers can observe partial writes.
+ */
+bool tw_tcms_try_record(const tw_tcms_rule_t *rules, size_t count,
+                        const char *key, uint64_t now_ms);
+
 /** Reset all counters to zero. */
 void tw_tcms_reset(tw_timing_cms_t *cms);
 

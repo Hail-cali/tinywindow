@@ -11,7 +11,6 @@ struct tw_timing_cms {
     uint32_t   num_slots;
     uint16_t  *counters;         /* d x w x t array, cache-line aligned */
     tw_window_t *window;
-    uint32_t   seed;
     pthread_rwlock_t advance_lock; /* protects window advance + slot clear */
 };
 
@@ -56,7 +55,6 @@ tw_timing_cms_t *tw_tcms_create(uint32_t depth, uint32_t width,
     cms->depth = depth;
     cms->width = width;
     cms->num_slots = num_slots;
-    cms->seed = 0x9747b28c;
 
     if (pthread_rwlock_init(&cms->advance_lock, NULL) != 0) {
         free(cms);
@@ -104,19 +102,21 @@ void tw_tcms_destroy(tw_timing_cms_t *cms) {
     free(cms);
 }
 
-tw_status_t tw_tcms_record(tw_timing_cms_t *cms, const char *key,
-                            uint64_t now_ms) {
-    if (!cms || !key) return TW_ERR_PARAM;
+/* All sketches use the same seed, so a decision can reuse both hashes. */
+typedef struct { uint64_t first, step; } key_hash_t;
 
-    /* Hash outside the lock */
-    uint64_t h1, h2;
-    tw_hash128(key, cms->seed, &h1, &h2);
+static key_hash_t hash_key(const char *key) {
+    key_hash_t hash;
+    tw_hash128(key, 0x9747b28c, &hash.first, &hash.step);
+    return hash;
+}
 
+static void record_hashed(tw_timing_cms_t *cms, key_hash_t hash, uint64_t now_ms) {
     lock_current_slots(cms, now_ms);
 
     uint32_t active = tw_window_active_slot(cms->window);
     for (uint32_t r = 0; r < cms->depth; r++) {
-        uint64_t h = h1 + (uint64_t)r * h2;
+        uint64_t h = hash.first + (uint64_t)r * hash.step;
         uint32_t col = (uint32_t)(h % cms->width);
         size_t idx = counter_index(cms, r, col, active);
 
@@ -128,17 +128,16 @@ tw_status_t tw_tcms_record(tw_timing_cms_t *cms, const char *key,
         }
     }
     pthread_rwlock_unlock(&cms->advance_lock);
+}
+
+tw_status_t tw_tcms_record(tw_timing_cms_t *cms, const char *key, uint64_t now_ms) {
+    if (!cms || !key) return TW_ERR_PARAM;
+    record_hashed(cms, hash_key(key), now_ms);
     return TW_OK;
 }
 
-uint64_t tw_tcms_count(tw_timing_cms_t *cms, const char *key,
-                        uint64_t window_ms, uint64_t now_ms) {
-    if (!cms || !key) return 0;
-
-    /* Hash outside the lock */
-    uint64_t h1, h2;
-    tw_hash128(key, cms->seed, &h1, &h2);
-
+static uint64_t count_hashed(tw_timing_cms_t *cms, key_hash_t hash,
+                             uint64_t window_ms, uint64_t now_ms) {
     lock_current_slots(cms, now_ms);
 
     /* Atomic reads (lock-free) */
@@ -148,7 +147,7 @@ uint64_t tw_tcms_count(tw_timing_cms_t *cms, const char *key,
     uint64_t min_sum = UINT64_MAX;
 
     for (uint32_t r = 0; r < cms->depth; r++) {
-        uint64_t h = h1 + (uint64_t)r * h2;
+        uint64_t h = hash.first + (uint64_t)r * hash.step;
         uint32_t col = (uint32_t)(h % cms->width);
 
         uint64_t row_sum = 0;
@@ -168,6 +167,27 @@ uint64_t tw_tcms_count(tw_timing_cms_t *cms, const char *key,
 
     pthread_rwlock_unlock(&cms->advance_lock);
     return (min_sum == UINT64_MAX) ? 0 : min_sum;
+}
+
+uint64_t tw_tcms_count(tw_timing_cms_t *cms, const char *key,
+                       uint64_t window_ms, uint64_t now_ms) {
+    if (!cms || !key) return 0;
+    return count_hashed(cms, hash_key(key), window_ms, now_ms);
+}
+
+bool tw_tcms_try_record(const tw_tcms_rule_t *rules, size_t count,
+                        const char *key, uint64_t now_ms) {
+    if (!rules || !count || !key) return false;
+    key_hash_t hash = hash_key(key);
+    for (size_t i = 0; i < count; i++) {
+        const tw_tcms_rule_t *rule = &rules[i];
+        if (!rule->cms || !rule->window_ms || !rule->limit) return false;
+        if (count_hashed(rule->cms, hash, rule->window_ms, now_ms) >= rule->limit)
+            return false;
+    }
+    for (size_t i = 0; i < count; i++)
+        record_hashed(rules[i].cms, hash, now_ms);
+    return true;
 }
 
 void tw_tcms_reset(tw_timing_cms_t *cms) {
