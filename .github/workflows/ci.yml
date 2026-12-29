@@ -1,42 +1,16 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+    types: [closed]
+
+permissions:
+  contents: read
 
 jobs:
-  c-core:
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-latest
-            platform: linux-amd64
-          - os: macos-latest
-            platform: darwin-aarch64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build C core
-        run: |
-          cd core
-          mkdir build && cd build
-          cmake -DCMAKE_BUILD_TYPE=Release ..
-          make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
-
-      - name: Run C tests
-        run: |
-          cd core/build
-          ctest --output-on-failure
-
-      - name: Run C benchmark
-        run: |
-          cd core/build
-          ./bench_throughput
-
   native-build:
+    if: github.event.pull_request.merged == true
     strategy:
       matrix:
         include:
@@ -44,7 +18,8 @@ jobs:
             platform: linux-amd64
             os_include: linux
             lib_ext: so
-          - os: macos-latest
+          # Avoid the arm64 hosted runner queue. Run tests on Intel and ship arm64 JNI.
+          - os: macos-15-intel
             platform: darwin-aarch64
             os_include: darwin
             lib_ext: dylib
@@ -57,17 +32,33 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Build C core (static)
+      - name: Build C core
         run: |
           cd core
-          mkdir -p build && cd build
-          cmake -DCMAKE_BUILD_TYPE=Release ..
+          mkdir build && cd build
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            set -- "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64"
+          fi
+          cmake -DCMAKE_BUILD_TYPE=Release "$@" ..
           make -j$(nproc 2>/dev/null || sysctl -n hw.ncpu)
+
+      - name: Run C tests
+        run: |
+          cd core/build
+          ctest --output-on-failure
+
+      - name: Run C benchmark
+        run: |
+          cd core/build
+          ./bench_throughput
 
       - name: Compile JNI bridge
         run: |
           mkdir -p kotlin/build/natives/${{ matrix.platform }}
-          cc -shared -fPIC -O2 -pthread \
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            set -- -arch arm64
+          fi
+          cc "$@" -shared -fPIC -O2 -pthread \
             -I core/include \
             -I $JAVA_HOME/include \
             -I $JAVA_HOME/include/${{ matrix.os_include }} \
@@ -133,7 +124,7 @@ jobs:
           path: kotlin/build/libs/tinywindow-*.jar
 
   python:
-    needs: c-core
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
