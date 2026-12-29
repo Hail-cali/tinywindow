@@ -31,16 +31,16 @@ class SuspendingFrequencyCap(
         dispatcher: CoroutineDispatcher = Dispatchers.Default
     ) : this(expectedPairs, mapOf(window to limit), errorRate, maxCounterBytes, dispatcher)
 
-    private val policy = limits.toMap()
     private val counters: WindowCounters
     // Bounded even for millions of keys. Colliding stripes share a queue, never a count.
     private val stripes = Array(256) { Mutex() }
 
     init {
+        val policy = limits.toMap()
         require(policy.values.all { it in 1..65535 }) { "Limits must be in 1..65535" }
         val plan = CounterPlan(expectedPairs, policy.keys.toList(), errorRate)
         plan.checkBudget(maxCounterBytes)
-        counters = WindowCounters("SuspendingFrequencyCap", plan.windows, plan.params)
+        counters = WindowCounters("SuspendingFrequencyCap", plan.windows, plan.params, policy)
     }
 
     /** Record in every window if all configured limits allow it. */
@@ -52,7 +52,7 @@ class SuspendingFrequencyCap(
         return withContext(dispatcher) {
             stripe.withLock {
                 ensureActive()
-                counters.tryRecord(key, policy)
+                counters.tryRecord(key)
             }
         }
     }

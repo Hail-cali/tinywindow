@@ -28,24 +28,43 @@ internal fun elapsedMillis(): Long = 1L + (System.nanoTime() - origin) / 1_000_0
 internal class WindowCounters(
     name: String,
     durations: List<Duration>,
-    params: CmsParams
+    params: CmsParams,
+    limits: Map<Duration, Int>? = null
 ) : AutoCloseable {
     val windows: List<Duration> = Collections.unmodifiableList(durations.distinct())
-    private val handles = LongArray(windows.size)
+
+    private class Resources(size: Int) : () -> Unit {
+        val handles = LongArray(size)
+        var rules = 0L
+
+        override fun invoke() {
+            if (rules != 0L) Native.destroyRules(rules)
+            handles.forEach { if (it != 0L) Native.tcmsDestroy(it) }
+        }
+    }
+
+    private val resources = Resources(windows.size)
+    private val handles = resources.handles
     private val guard: NativeGuard
 
     init {
         require(windows.isNotEmpty()) { "Configure at least one window" }
         val configs = windows.map { SlotConfig.forWindow(it.checkedMillis()) }
-        // Cleaner must only capture the pointers, never this instance.
-        val pointers = handles
-        guard = NativeGuard(name) { pointers.forEach { if (it != 0L) Native.tcmsDestroy(it) } }
+        guard = NativeGuard(name, resources)
         try {
             configs.forEachIndexed { i, config ->
                 handles[i] = Native.tcmsCreate(
                     params.depth, params.width, config.numSlots, config.slotDurationMs
                 )
                 check(handles[i] != 0L) { "Failed to allocate Timing CMS for ${windows[i]}" }
+            }
+            if (limits != null) {
+                resources.rules = Native.createRules(
+                    handles,
+                    LongArray(windows.size) { windows[it].inWholeMilliseconds },
+                    IntArray(windows.size) { limits.getValue(windows[it]) }
+                )
+                check(resources.rules != 0L) { "Failed to allocate admission rules" }
             }
         } catch (failure: Throwable) {
             guard.close()
@@ -59,24 +78,15 @@ internal class WindowCounters(
         return handles[index]
     }
 
-    private fun recordAt(key: String, now: Long) {
+    fun record(key: String) = guard.withRef {
+        val now = elapsedMillis()
         for (ptr in handles) check(Native.tcmsRecord(ptr, key, now) == 0)
     }
 
-    fun record(key: String) = guard.withRef {
-        recordAt(key, elapsedMillis())
-    }
-
-    // The caller serializes admissions for this key. Pin all handles for one decision.
-    fun tryRecord(key: String, limits: Map<Duration, Int>): Boolean = guard.withRef {
-        val now = elapsedMillis()
-        for (i in handles.indices) {
-            val window = windows[i]
-            val count = Native.tcmsCount(handles[i], key, window.inWholeMilliseconds, now)
-            if (count >= limits.getValue(window)) return@withRef false
-        }
-        recordAt(key, now)
-        true
+    // The caller serializes admissions for this key.
+    fun tryRecord(key: String): Boolean = guard.withRef {
+        check(resources.rules != 0L) { "No admission rules configured" }
+        Native.tryRecord(resources.rules, key, elapsedMillis())
     }
 
     fun count(key: String, window: Duration): Long = guard.withRef {
@@ -91,7 +101,10 @@ internal class WindowCounters(
         }
     }
 
-    fun memoryUsage(): Long = guard.withRef { handles.sumOf(Native::tcmsMemoryUsage) }
+    fun memoryUsage(): Long = guard.withRef {
+        val policyBytes = if (resources.rules == 0L) 0L else Native.rulesMemoryUsage(resources.rules)
+        handles.sumOf(Native::tcmsMemoryUsage) + policyBytes
+    }
 
     override fun close() = guard.close()
 }

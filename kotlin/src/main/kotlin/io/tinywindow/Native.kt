@@ -71,6 +71,11 @@ internal object Native {
     @JvmStatic external fun tcmsReset(handle: Long)
     @JvmStatic external fun tcmsMemoryUsage(handle: Long): Long
 
+    @JvmStatic external fun createRules(handles: LongArray, windows: LongArray, limits: IntArray): Long
+    @JvmStatic external fun destroyRules(rules: Long)
+    @JvmStatic external fun rulesMemoryUsage(rules: Long): Long
+    @JvmStatic external fun tryRecord(rules: Long, key: String, nowMs: Long): Boolean
+
     // Sliding Bloom Filter
     @JvmStatic external fun sbfCreate(expectedItems: Long, fpRate: Double, numSlots: Int, slotDurationMs: Long): Long
     @JvmStatic external fun sbfDestroy(handle: Long)
